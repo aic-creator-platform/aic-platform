@@ -25,12 +25,14 @@
   "keep_vars": true,
   "observability": { "enabled": true },
   /* Database through Hyperdrive (pools connections next to Supabase, so each request skips the slow connect).
-     Made on Cloudflare (Storage & databases > Hyperdrive) from Supabase's Session pooler string. lib/server/db.ts
-     uses it when the binding is there; without it the app connects straight to DATABASE_URL, which is slower.
-     localConnectionString is only for Wrangler's local stand-in (the deploy command starts one to read the bindings,
-     and refuses a Hyperdrive binding without it). It must name a user and a password, so "local-only" stands in for
-     the password: the real one stays in .env.local. Points at the local database from docker-compose.yml; the
-     deployed Worker never uses it. */
+     OFF for now (14 Dec): with it bound, live pages sped up but about 1 load in 4 failed with Cloudflare's error 1102,
+     "Worker exceeded resource limits"; without it, 60+ signed-in page loads had no errors. Turn it back on after
+     Workers > aic-platform > Metrics says which limit it was (CPU on the Free plan: move to Workers Paid), and test.
+     Its origin must be Supabase's Session pooler (port 5432): on the transaction pooler (6543) every query hung.
+     lib/server/db.ts uses the binding when it's there; without it the app connects straight to DATABASE_URL.
+     localConnectionString is only for Wrangler's local stand-in (the deploy command refuses a Hyperdrive binding
+     without one, and it must name a user and a password, so "local-only" stands in for the password: the real one
+     stays in .env.local). The deployed Worker never uses it.
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
@@ -38,4 +40,5 @@
       "localConnectionString": "postgres://aic:local-only@127.0.0.1:54329/aic_dev",
     },
   ],
+  */
 }
