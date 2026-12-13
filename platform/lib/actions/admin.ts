@@ -265,9 +265,14 @@ export async function saveSyncAlerts(f: Fields): Promise<Answer> {
           .filter(Boolean),
       )
       .pipe(z.array(z.email('One of those isn’t an email address.')).max(20, 'Up to 20 people.')),
+    // the switch: missing means on, as before the switch was sent
+    alert_enabled: z
+      .enum(['true', 'false'])
+      .optional()
+      .transform((v) => v !== 'false'),
   });
   return runAction('saveSyncAlerts', schema, f, async (v) => {
-    await platform.saveSyncAlerts(await requireActor('admin'), v.alert_recipients);
+    await platform.saveSyncAlerts(await requireActor('admin'), v.alert_recipients, v.alert_enabled);
   });
 }
 

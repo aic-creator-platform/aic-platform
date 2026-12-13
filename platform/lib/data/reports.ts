@@ -183,6 +183,17 @@ export async function getMonthlyReport(brandId: string): Promise<MonthlyReportDa
   return monthlyReportData(b.id, await reportClock());
 }
 
+/** Whether the brand's weekly and monthly report emails are on. */
+export async function getReportSchedule(brandId: string): Promise<{ weekly: boolean; monthly: boolean }> {
+  const b = await scopedBrand(brandId);
+  const [row] = await db()
+    .select({ weekly: brands.weeklyReport, monthly: brands.monthlyReport })
+    .from(brands)
+    .where(eq(brands.id, b.id))
+    .limit(1);
+  return row ?? { weekly: true, monthly: true };
+}
+
 /** Who gets the brand's weekly and monthly reports: name (when the address has an account) and email. */
 export async function listReportRecipients(brandId: string): Promise<TableData> {
   const b = await scopedBrand(brandId);

@@ -19,7 +19,7 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { nextCookies } from 'better-auth/next-js';
 import { eq } from 'drizzle-orm';
 import { accounts, rateLimits, sessions, users, verifications } from '@/db/schema';
-import { db } from './db';
+import { db, workerRequest } from './db';
 import { resetPasswordEmail } from './email';
 import { env } from './env';
 import { enqueue, kick } from './jobs';
@@ -180,8 +180,17 @@ function build() {
 
 type Auth = ReturnType<typeof build>;
 const holder = globalThis as unknown as { __aicAuth?: Auth };
+const perRequest = new WeakMap<object, Auth>();
 
+/** One instance per server process on Node. On Cloudflare Workers one per request, because the instance holds the
+    database client and a Worker can't reuse another request's connection. */
 export function getAuth(): Auth {
+  const req = workerRequest();
+  if (req) {
+    let a = perRequest.get(req);
+    if (!a) perRequest.set(req, (a = build()));
+    return a;
+  }
   holder.__aicAuth ??= build();
   return holder.__aicAuth;
 }

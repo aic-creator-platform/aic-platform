@@ -1,5 +1,5 @@
-/* AIC Creator Platform: the scheduler's door. Called every few minutes (Netlify scheduled function now, a Cloudflare
-   Cron Trigger later, or Supabase pg_cron) with `Authorization: Bearer <CRON_SECRET>`; runs the background jobs that
+/* AIC Creator Platform: the scheduler's door. Called every 5 minutes (live: the Cloudflare Cron Trigger in worker.ts;
+   staging: Netlify's scheduled function) with `Authorization: Bearer <CRON_SECRET>`; runs the background jobs that
    are due. Anything else gets a plain 404, so the route doesn't advertise itself. */
 import { env } from '@/lib/server/env';
 import { safeEqual } from '@/lib/server/crypto';

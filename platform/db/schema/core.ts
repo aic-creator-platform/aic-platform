@@ -52,6 +52,9 @@ export const brands = pgTable('brands', {
   accountType: accountTypeEnum('account_type'),
   marketplace: text('marketplace').notNull().default('amazon.com'),
   region: regionEnum('region').notNull().default('na'),
+  /** the brand's report emails (Reports): both on until the brand switches one off */
+  weeklyReport: boolean('weekly_report').notNull().default(true),
+  monthlyReport: boolean('monthly_report').notNull().default(true),
   createdAt: created(),
   updatedAt: updated(),
   archivedAt: ts('archived_at'),

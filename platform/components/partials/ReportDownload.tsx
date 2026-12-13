@@ -14,8 +14,8 @@ export function ReportDownload({
   printHref: string;
 }) {
   const uid = useId();
-  const [period, setPeriod] = useState(periods[0]?.value ?? '2026-11');
-  const [brand, setBrand] = useState(brands?.find((b) => b.id === 'haverly-skin')?.id ?? brands?.[0]?.id ?? '');
+  const [period, setPeriod] = useState(periods[0]?.value ?? '');
+  const [brand, setBrand] = useState(brands?.[0]?.id ?? '');
   const href = printHref + '?' + (brands ? 'brand=' + encodeURIComponent(brand) + '&' : '') + 'period=' + period;
   const months = periods.filter((p) => p.kind === 'Monthly');
   const weeks = periods.filter((p) => p.kind === 'Weekly');

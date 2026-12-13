@@ -4,10 +4,10 @@ import { ReportHistory } from '@/components/partials/ReportHistory';
 import { DialogEmailPreview } from '@/components/partials/DialogEmailPreview';
 import { DialogOpen, Dialogs } from '@/components/ui/Dialogs';
 import { Icon } from '@/components/ui/Icon';
-import { SavedSwitch } from '@/components/ui/SavedSwitch';
-import { getBrand, listReportRecipients } from '@/lib/data';
+import { getBrand, getReportSchedule, listReportRecipients } from '@/lib/data';
 import { ROUTES } from '@/lib/routes';
 import { Recipients } from './_components/Recipients';
+import { ReportSwitch } from './_components/ReportSwitch';
 import { pageBrand } from '../_components/pageBrand';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -21,7 +21,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function Page() {
   const brandId = await pageBrand('/brand/reports');
-  const recipients = await listReportRecipients(brandId);
+  const [recipients, schedule] = await Promise.all([listReportRecipients(brandId), getReportSchedule(brandId)]);
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>
       <Dialogs ids={['email-preview']}>
@@ -41,12 +41,12 @@ export default async function Page() {
                 </DialogOpen>
               </div>
               <div className="m-switches">
-                <SavedSwitch defaultChecked>
+                <ReportSwitch report="weekly" defaultChecked={schedule.weekly}>
                   <span className="a-switch__label">Weekly report</span>
-                </SavedSwitch>
-                <SavedSwitch defaultChecked>
+                </ReportSwitch>
+                <ReportSwitch report="monthly" defaultChecked={schedule.monthly}>
                   <span className="a-switch__label">Monthly report</span>
-                </SavedSwitch>
+                </ReportSwitch>
               </div>
               <Recipients data={recipients} />
             </section>

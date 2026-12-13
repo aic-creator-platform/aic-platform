@@ -1,10 +1,8 @@
 import type { Metadata } from 'next';
 import { QuietTable } from '@/components/table/QuietTable';
-import { StaticPager } from '@/components/table/StaticPager';
 import { TableBox, TableSelect } from '@/components/table/TableBox';
-import { countAllTrackingLinks, listAllTrackingLinks, listBrands } from '@/lib/data';
+import { listAllTrackingLinks, listBrands } from '@/lib/data';
 import { ROUTES } from '@/lib/routes';
-import { pageLabel } from '@/lib/format';
 import { options } from '@/lib/tables';
 import { requireArea } from '@/lib/server/viewer';
 
@@ -16,7 +14,7 @@ export const metadata: Metadata = {
 
 export default async function Page() {
   await requireArea('admin');
-  const [links, brands, total] = await Promise.all([listAllTrackingLinks(), listBrands(), countAllTrackingLinks()]);
+  const [links, brands] = await Promise.all([listAllTrackingLinks(), listBrands()]);
   /* each creator's name links to their page, by slug */
   const creatorLinks = links.rows
     .map(
@@ -56,8 +54,8 @@ export default async function Page() {
               label="Tracking links"
               links={creatorLinks}
               cols="Link:link|Creator:lead|Brand:text|Campaign:text|Placement:text|Clicks:num|Purchases:num|Final sales:money|Created:meta"
+              pageSize={20}
             />
-            <StaticPager label={pageLabel(total)} />
           </div>
         </TableBox>
       </div>

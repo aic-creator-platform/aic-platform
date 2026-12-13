@@ -36,8 +36,40 @@ const rand = rng(20261210);
 const pick = <T>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
-const FIRST = ['Ava', 'Maya', 'Noah', 'Leo', 'Zara', 'Iris', 'Theo', 'Nina', 'Omar', 'Ruby', 'Jade', 'Kai', 'Lena', 'Milo', 'Sana', 'Eli'];
-const LAST = ['Hart', 'Cole', 'Reyes', 'Park', 'Okafor', 'Silva', 'Nguyen', 'Ross', 'Khan', 'Moreau', 'Bauer', 'Lind', 'Costa', 'Ward'];
+const FIRST = [
+  'Ava',
+  'Maya',
+  'Noah',
+  'Leo',
+  'Zara',
+  'Iris',
+  'Theo',
+  'Nina',
+  'Omar',
+  'Ruby',
+  'Jade',
+  'Kai',
+  'Lena',
+  'Milo',
+  'Sana',
+  'Eli',
+];
+const LAST = [
+  'Hart',
+  'Cole',
+  'Reyes',
+  'Park',
+  'Okafor',
+  'Silva',
+  'Nguyen',
+  'Ross',
+  'Khan',
+  'Moreau',
+  'Bauer',
+  'Lind',
+  'Costa',
+  'Ward',
+];
 const CREATIVE: Record<Placement, string> = { manychat: 'mc', 'link-in-bio': 'lib', 'facebook-bio-button': 'fbb' };
 
 async function main() {
@@ -100,7 +132,9 @@ async function main() {
       const mine = rand() < 0.3 ? [pick(camps), pick(camps)] : [pick(camps)];
       for (const camp of new Set(mine)) {
         const adgroup = slug.slice(0, 40);
-        const joined = new Date(Math.max(Date.parse(camp.starts_on + 'T12:00:00Z'), today.getTime() - (20 + rand() * 110) * DAY));
+        const joined = new Date(
+          Math.max(Date.parse(camp.starts_on + 'T12:00:00Z'), today.getTime() - (20 + rand() * 110) * DAY),
+        );
         await db.insert(s.campaignCreators).values({
           campaignId: camp.id,
           creatorId: c.id,
@@ -130,7 +164,10 @@ async function main() {
             })
             .returning({ id: s.trackingLinks.id });
           links++;
-          const until = Math.min(yesterday.getTime(), camp.ends_on ? Date.parse(camp.ends_on + 'T00:00:00Z') : Infinity);
+          const until = Math.min(
+            yesterday.getTime(),
+            camp.ends_on ? Date.parse(camp.ends_on + 'T00:00:00Z') : Infinity,
+          );
           const days: { day: Date; clicks: number }[] = [];
           for (let d = new Date(iso(joined) + 'T00:00:00Z'); d.getTime() <= until; d = new Date(d.getTime() + DAY)) {
             const week = d.getUTCDay() === 0 || d.getUTCDay() === 6 ? 1.25 : 1;

@@ -7,3 +7,6 @@ playwright-report/
 package-lock.json
 next-env.d.ts
 lib/data/source/
+.open-next/
+.wrangler/
+db/migrations/meta/

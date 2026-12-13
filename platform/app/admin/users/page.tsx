@@ -1,12 +1,10 @@
 import type { Metadata } from 'next';
 import { DialogInviteUser } from '@/components/partials/DialogInviteUser';
 import { QuietTable } from '@/components/table/QuietTable';
-import { StaticPager } from '@/components/table/StaticPager';
 import { TableBox, TableChip } from '@/components/table/TableBox';
 import { DialogOpen, Dialogs } from '@/components/ui/Dialogs';
 import { Icon } from '@/components/ui/Icon';
-import { countUsers, listUsers } from '@/lib/data';
-import { pageLabel } from '@/lib/format';
+import { listUsers } from '@/lib/data';
 import { requireArea } from '@/lib/server/viewer';
 
 export const metadata: Metadata = {
@@ -19,7 +17,7 @@ const ROLES = ['Admin', 'Brand', 'Creator'];
 
 export default async function Page() {
   await requireArea('admin');
-  const [users, total] = await Promise.all([listUsers(), countUsers()]);
+  const users = await listUsers();
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>
       <Dialogs ids={['invite-user']}>
@@ -67,8 +65,8 @@ export default async function Page() {
                 copyInvite="Invited"
                 copyInviteKind="invite"
                 cols="Name:person|Email:meta|Role:text|Brand:text|Last active:meta|Status:pill"
+                pageSize={20}
               />
-              <StaticPager label={pageLabel(total)} />
             </div>
           </TableBox>
           <DialogInviteUser />

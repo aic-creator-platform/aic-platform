@@ -13,3 +13,8 @@ playwright-report/
 AGENTS.md
 .outbox/
 tests/e2e/.auth/
+
+# Cloudflare build output and local Worker settings (.dev.vars holds secrets)
+.open-next/
+.wrangler/
+.dev.vars*

@@ -59,6 +59,41 @@ export async function addReportRecipient(f: Fields): Promise<Answer> {
   );
 }
 
+/** Switch the brand's weekly or monthly report email on or off (Reports). */
+export async function setReportSchedule(f: Fields): Promise<Answer> {
+  return runAction(
+    'setReportSchedule',
+    z.object({
+      report: z.enum(['weekly', 'monthly']),
+      on: z.enum(['true', 'false']).transform((v) => v === 'true'),
+    }),
+    f,
+    async (input) => {
+      const v = await requireActor('admin', 'brand');
+      const b = await ownBrand(v);
+      const ip = await clientIp();
+      await db().transaction(async (tx) => {
+        await tx
+          .update(brands)
+          .set(input.report === 'weekly' ? { weeklyReport: input.on } : { monthlyReport: input.on })
+          .where(eq(brands.id, b.id));
+        await audit(
+          tx,
+          v,
+          {
+            action: 'report_schedule.set',
+            entityType: 'brand',
+            entityId: b.id,
+            brandId: b.id,
+            after: { report: input.report, on: input.on },
+          },
+          ip,
+        );
+      });
+    },
+  );
+}
+
 /** Take someone off the brand's report emails. */
 export async function removeReportRecipient(f: Fields): Promise<Answer> {
   return runAction('removeReportRecipient', z.object({ email: email() }), f, async (input) => {

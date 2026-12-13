@@ -1,0 +1,32 @@
+/* AIC Creator Platform on Cloudflare Workers (live: https://app.aicattribution.com).
+   Built by OpenNext (`npm run cf:build`) into .open-next/, served by worker.ts.
+   Settings and secrets live in the Worker's Variables and Secrets on Cloudflare, never in this file. */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aic-platform",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS",
+  },
+  "services": [
+    // OpenNext calls itself through this binding; the service name must match the worker's name
+    { "binding": "WORKER_SELF_REFERENCE", "service": "aic-platform" },
+  ],
+  // the app lives on its own domain only: sign-in and cookies are tied to APP_URL, so a workers.dev copy can't work
+  "routes": [{ "pattern": "app.aicattribution.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  // the background jobs: Amazon and Meta syncs, statements, report emails, retries (worker.ts calls /api/cron/jobs)
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // keep the variables set on Cloudflare's dashboard when a deploy runs
+  "keep_vars": true,
+  "observability": { "enabled": true },
+  /* Database through Hyperdrive (pools connections next to Supabase, so each request skips the slow connect).
+     Create it on Cloudflare (Storage & databases > Hyperdrive) from Supabase's Session pooler string, then put its
+     id here. Without it the app connects straight to DATABASE_URL, which works but is slower.
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive id>" }],
+  */
+}

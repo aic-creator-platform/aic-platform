@@ -656,14 +656,17 @@ export function DataTable(props: DataTableProps) {
         </table>
       </div>
       <p className="m-table__empty" hidden={visible.length > 0 || !box}>
-        {props.empty ?? (
-          <>
-            {'Nothing matches these filters. '}
-            <button className="a-link" type="button" onClick={() => box?.clearFilters()}>
-              Clear filters
-            </button>
-          </>
-        )}
+        {/* a table with no rows at all says so plainly; "nothing matches" is only for rows the filters hide */}
+        {rows.length === 0 && !props.empty
+          ? 'Nothing here yet.'
+          : (props.empty ?? (
+              <>
+                {'Nothing matches these filters. '}
+                <button className="a-link" type="button" onClick={() => box?.clearFilters()}>
+                  Clear filters
+                </button>
+              </>
+            ))}
       </p>
       {size && shownOrdered.length > size ? (
         <div className="m-pager">

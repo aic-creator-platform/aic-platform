@@ -4,7 +4,7 @@
      (lib/server/viewer.ts requireArea): that check is the one that counts. This one only saves a round trip, and
      it can't be fooled into letting anyone in, because letting a request through grants nothing.
    Files are never guarded: public/brand/ holds the logo and favicons, so any path that ends in a file extension
-   passes straight through. On Cloudflare Workers (live) this file doesn't run; the layouts guard on their own. */
+   passes straight through. On Cloudflare Workers (live) OpenNext bundles it into the Worker and it runs there too. */
 import { getSessionCookie } from 'better-auth/cookies';
 import { NextResponse, type NextRequest } from 'next/server';
 import { areaOf } from '@/lib/auth';

@@ -110,4 +110,15 @@ describe.skipIf(!hasDb)('report jobs', () => {
       REPORT_JOBS[WEEKLY_JOB]({ brandId: 'x', period: '2026-W47', today: '2026-12-07' }, { jobId: 6 }),
     ).rejects.toThrow();
   });
+
+  // last: its January run would also queue reports for the brands the tests above count
+  it('skips a report the brand switched off on Reports, and keeps the other one', async () => {
+    const off = await makeWorld();
+    await addRecipient(off.brandId, 'y@off.example');
+    await db().update(s.brands).set({ weeklyReport: false }).where(eq(s.brands.id, off.brandId));
+    await scheduleReports(new Date('2026-12-21T09:00:00Z')); // a Monday
+    await scheduleReports(new Date('2027-01-03T09:00:00Z')); // the 3rd
+    expect(await jobsFor(WEEKLY_JOB, off.brandId)).toHaveLength(0);
+    expect(await jobsFor(MONTHLY_JOB, off.brandId)).toHaveLength(1);
+  });
 });

@@ -82,13 +82,13 @@ export const REPORT_JOBS: Record<string, JobHandler> = {
 };
 
 /** brands that are live and have at least one report recipient */
-async function brandsWithRecipients(): Promise<string[]> {
-  const rows = await db()
-    .selectDistinct({ id: brands.id })
+/** the live brands with someone to send to, and which of their report emails are switched on */
+async function brandsWithRecipients(): Promise<{ id: string; weekly: boolean; monthly: boolean }[]> {
+  return db()
+    .selectDistinct({ id: brands.id, weekly: brands.weeklyReport, monthly: brands.monthlyReport })
     .from(brands)
     .innerJoin(reportRecipients, eq(reportRecipients.brandId, brands.id))
     .where(isNull(brands.archivedAt));
-  return rows.map((r) => r.id);
 }
 
 /** Queue the report jobs due at `now` (called every few minutes by the scheduler; idempotent through dedupe keys).
@@ -102,13 +102,15 @@ export async function scheduleReports(now: Date = new Date()): Promise<number> {
   const monthlyDay = dom === MONTHLY_DAY ? (due ? utcDay : null) : dom === MONTHLY_DAY + 1 ? addDays(utcDay, -1) : null;
   if (!weeklyDay && !monthlyDay) return 0;
 
-  const ids = await brandsWithRecipients();
-  if (!ids.length) return 0;
+  const targets = await brandsWithRecipients();
+  if (!targets.length) return 0;
   const { timezone } = await getSetting('money');
   const today = todayIn(timezone, now);
   let queued = 0;
   const queue = async (kind: string, period: string) => {
-    for (const brandId of ids) {
+    // a brand that switched this report off on Reports gets none
+    const on = targets.filter((t) => (kind === WEEKLY_JOB ? t.weekly : t.monthly));
+    for (const { id: brandId } of on) {
       await enqueue(kind, { brandId, period, today }, { dedupeKey: kind + ':' + brandId + ':' + period });
       queued++;
     }

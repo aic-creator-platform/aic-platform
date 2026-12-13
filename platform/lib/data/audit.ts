@@ -105,6 +105,7 @@ const ACTION: Record<string, [key: string, label: string]> = {
   'creator.placements.update': ['creator.placements.update', 'Placements changed'],
   'creator.profile.update': ['creator.profile.update', 'Profile updated'],
   'setting.update': ['setting.update', 'Settings changed'],
+  'report_schedule.set': ['report_schedule.set', 'Report emails changed'],
 };
 
 const SETTING_NAME: Record<string, string> = {

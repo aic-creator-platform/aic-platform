@@ -21,9 +21,13 @@
     "db:reset": "tsx --env-file-if-exists=.env.local db/reset.ts",
     "db:first-admin": "tsx --tsconfig db/tsconfig.scripts.json db/first-admin.ts",
     "env:check": "tsx --tsconfig db/tsconfig.scripts.json db/check-env.ts",
-    "test:unit": "vitest run"
+    "test:unit": "vitest run",
+    "cf:build": "opennextjs-cloudflare build",
+    "cf:preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "cf:deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy"
   },
   "dependencies": {
+    "@opennextjs/cloudflare": "^1.21.0",
     "better-auth": "1.7.29",
     "drizzle-orm": "0.45.4",
     "next": "^16.5.0",
@@ -43,6 +47,7 @@
     "prettier": "^3.10.2",
     "tsx": "4.23.15",
     "typescript": "~6.0.3",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "wrangler": "^4.173.1"
   }
 }
