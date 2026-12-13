@@ -74,9 +74,21 @@ export function PayDialog({
   total: number | null;
   onPaid: (f: PaidFields) => void | Promise<void>;
 }) {
-  const [date, setDate] = useState(todayIso);
+  const [date, setDate] = useState('');
   const [method, setMethod] = useState<PaidFields['method']>('Bank transfer');
-  const [reference, setReference] = useState(() => defaultRef(todayIso(), 'Bank transfer'));
+  const [reference, setReference] = useState('');
+  /* today is this computer's day, so the date and reference are filled in as the dialog opens, never while the page
+     is built: the server's day is UTC, which isn't the admin's day for part of every day (the page then failed
+     hydration, React error 418), and a page left open overnight would offer yesterday */
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      const today = todayIso();
+      setDate(today);
+      setReference(defaultRef(today, method));
+    }
+  }
   /* the Statements tab and Reconciliation each hold a PayDialog, so the ids are per dialog */
   const uid = useId();
   return (

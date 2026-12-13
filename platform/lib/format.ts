@@ -100,6 +100,7 @@ export function rangeLabel(days: string[]): string {
 
 /** "1 to 20 of 38": a page of a list, 20 a page */
 export function pageLabel(total: number, page = 1, per = 20): string {
+  if (total <= 0) return '0 of 0'; // not "1 to 0 of 0"
   return groups((page - 1) * per + 1) + ' to ' + groups(Math.min(page * per, total)) + ' of ' + groups(total);
 }
 

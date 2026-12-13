@@ -71,7 +71,8 @@ export function AdminChrome({ search, chrome }: { search: SearchIndex; chrome: A
             ) : (
               <SyncSlot className="o-bar__sync" href={ROUTES.adminSync}>
                 <i className="a-live" aria-hidden="true" />
-                <span className="o-bar__syncText">All brands synced</span>
+                {/* true however many brands have connected Amazon ("All brands synced" wasn't, before any had) */}
+                <span className="o-bar__syncText">No failed syncs</span>
               </SyncSlot>
             )}
             <Bell notes={chrome.notes} />

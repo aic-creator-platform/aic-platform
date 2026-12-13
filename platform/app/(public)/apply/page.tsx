@@ -5,6 +5,7 @@ import { Dropdown } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
 import { StepForm, StepItem, StepSr, StepView, Steps } from '@/components/ui/Steps';
 import { applyAsCreator } from '@/lib/actions/forms';
+import { OG_IMAGE } from '@/lib/site';
 
 const DESCRIPTION =
   'Tell AIC where you post and how you send people to Amazon. Approved creators can join brand campaigns and get a tracking link for each placement.';
@@ -18,6 +19,7 @@ export const metadata: Metadata = {
     locale: 'en_US',
     title: 'Apply as a creator: AIC Creator Platform',
     description: DESCRIPTION,
+    images: [OG_IMAGE],
   },
 };
 

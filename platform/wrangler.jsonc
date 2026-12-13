@@ -25,8 +25,7 @@
   "keep_vars": true,
   "observability": { "enabled": true },
   /* Database through Hyperdrive (pools connections next to Supabase, so each request skips the slow connect).
-     Create it on Cloudflare (Storage & databases > Hyperdrive) from Supabase's Session pooler string, then put its
-     id here. Without it the app connects straight to DATABASE_URL, which works but is slower.
-  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive id>" }],
-  */
+     Made on Cloudflare (Storage & databases > Hyperdrive) from Supabase's Session pooler string. lib/server/db.ts
+     uses it when the binding is there; without it the app connects straight to DATABASE_URL, which is slower. */
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "cfbada55be7146e89ae1758859d3c8a1" }],
 }

@@ -11,11 +11,14 @@ const H = 240;
 const PAD_T = 14;
 const PAD_B = 6;
 
-/** a round axis top, at or above the largest value, whose half is round too */
+/** a round axis top, at or above the largest value, whose half is a whole number too (the labels show whole
+    numbers: a top of 1 or 3 put "$1" on both lines, or "$2" on a line at 1.50). All zeros: 10, so an empty chart
+    still reads as an axis, $10 and $5. */
 function niceMax(v: number): number {
-  if (v <= 0) return 1;
+  if (v <= 0) return 10;
+  if (v <= 2) return 2;
   const p = Math.pow(10, Math.floor(Math.log10(v)));
-  for (const m of [1, 2, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
+  for (const m of p === 1 ? [4, 6, 8, 10] : [1, 2, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
   return 10 * p;
 }
 

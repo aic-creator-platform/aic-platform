@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { OG_IMAGE } from '@/lib/site';
 
 /* AIC Attribution's own privacy policy (supplied by AIC, 11 Dec 2026), set as written. Section 9 carries the
    #delete anchor that the data deletion status page links to. */
@@ -12,6 +13,7 @@ export const metadata: Metadata = {
     locale: 'en_US',
     title: 'Privacy policy: AIC Creator Platform',
     description: 'What AIC collects, how it is used and shared, and the choices you have.',
+    images: [OG_IMAGE],
   },
 };
 

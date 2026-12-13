@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { OG_IMAGE } from '@/lib/site';
 
 export const metadata: Metadata = {
   title: 'Terms of use: AIC Creator Platform',
@@ -9,6 +10,7 @@ export const metadata: Metadata = {
     locale: 'en_US',
     title: 'Terms of use: AIC Creator Platform',
     description: 'How AIC Creator Platform works for admins, brands and creators.',
+    images: [OG_IMAGE],
   },
 };
 

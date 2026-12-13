@@ -9,6 +9,7 @@ import { FourteenDayLine } from './_components/FourteenDayLine';
 import { getHomeData } from './_components/homeData';
 import { HomeHero } from './_components/HomeHero';
 import { HowItWorks } from './_components/HowItWorks';
+import { OG_IMAGE } from '@/lib/site';
 
 export const metadata: Metadata = {
   title: 'AIC Creator Platform: creator sales on Amazon, tracked to the payout',
@@ -22,6 +23,7 @@ export const metadata: Metadata = {
     title: 'AIC Creator Platform',
     description:
       'Creator sales on Amazon, tracked to the payout. A tracking link for every creator, campaign and placement.',
+    images: [OG_IMAGE],
   },
   /* set here, not as a hand-written tag: Next derives a "summary" card from openGraph otherwise, and the page then
      carried two twitter:card tags */
@@ -30,6 +32,7 @@ export const metadata: Metadata = {
     title: 'AIC Creator Platform',
     description:
       'Creator sales on Amazon, tracked to the payout. A tracking link for every creator, campaign and placement.',
+    images: [OG_IMAGE],
   },
 };
 
@@ -45,10 +48,6 @@ export default async function Page() {
   const d = await getHomeData();
   return (
     <>
-      {/* social card: written here, not in metadata, because SITE_URL is unknown and the metadata API would
-          resolve a relative image against a made-up origin (README, before launch) */}
-      <meta property="og:image" content="/images/og/og-home.jpg" />
-      <meta property="og:image:alt" content="AIC Creator Platform" />
       <main id="main" tabIndex={-1}>
         <div className="t-home u-onNavy">
           <HomeHero d={d} />

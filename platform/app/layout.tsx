@@ -5,6 +5,7 @@
 import type { Metadata, Viewport } from 'next';
 import { preload } from 'react-dom';
 import { ToastProvider } from '@/components/providers/ToastProvider';
+import { SITE_URL } from '@/lib/site';
 import './globals.css';
 import './styles/shell.css';
 import './styles/fixes.css';
@@ -22,6 +23,8 @@ import './styles/dark.css';
 import './styles/theme.css';
 
 export const metadata: Metadata = {
+  /* image and page addresses in metadata resolve against this, so the social card's image is a full URL */
+  metadataBase: new URL(SITE_URL),
   icons: {
     icon: [
       { url: '/brand/favicon.ico', sizes: '48x48' },

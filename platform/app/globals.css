@@ -5577,6 +5577,10 @@ svg {
   background: var(--c-fail);
   box-shadow: 0 0 0 3px rgb(176 33 61 / 0.16);
 }
+/* nothing synced yet: grey, not the accent */
+.a-live.-idle {
+  background: var(--c-text-3);
+}
 .a-status.-neutral {
   background: var(--c-fill);
   color: var(--c-text-2);

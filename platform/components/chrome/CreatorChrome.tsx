@@ -25,7 +25,9 @@ export function CreatorChrome({ chrome }: { chrome: CreatorChromeData }) {
           <div className="o-bar__end">
             <span className="o-bar__sync">
               <i className="a-live" aria-hidden="true" />
-              <span className="o-bar__syncText">{'Links live, synced ' + chrome.syncedAgo}</span>
+              <span className="o-bar__syncText">
+                {'Links live, ' + (chrome.syncedAgo === 'never' ? 'not synced yet' : 'synced ' + chrome.syncedAgo)}
+              </span>
             </span>
             <Bell notes={chrome.notes} />
             <PanelTrigger panel="panel-account" className="o-bar__me -named" aria-label="Your account">

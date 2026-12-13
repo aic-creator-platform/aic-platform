@@ -14,6 +14,9 @@ const LOOK_FOR: Record<Role, string> = {
 export function AppNotFound({ role }: { role: Role }) {
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>
+      {/* the tab's title, written here: Next reads `metadata` only from the root not-found.tsx, so the one in each
+          area's not-found.tsx never reached the page, and the tab had no title. React moves this into <head>. */}
+      <title>{"We couldn't find that page: AIC Creator Platform"}</title>
       <div className="t-app">
         <div className="o-appCol o-appMissing">
           <p className="o-appMissing__code">404</p>

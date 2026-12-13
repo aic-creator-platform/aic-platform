@@ -3,6 +3,7 @@ import { CheckedInput, FieldError } from '@/components/ui/Form';
 import { Icon } from '@/components/ui/Icon';
 import { StepForm, StepView, Steps } from '@/components/ui/Steps';
 import { requestAccess } from '@/lib/actions/forms';
+import { OG_IMAGE } from '@/lib/site';
 
 const DESCRIPTION =
   'For Amazon brands and agencies. Track creator sales by creator, campaign and placement, from the tracking link to the monthly statement.';
@@ -16,6 +17,7 @@ export const metadata: Metadata = {
     locale: 'en_US',
     title: 'Request access: AIC Creator Platform',
     description: DESCRIPTION,
+    images: [OG_IMAGE],
   },
 };
 

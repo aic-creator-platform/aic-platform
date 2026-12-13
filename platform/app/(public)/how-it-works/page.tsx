@@ -2,6 +2,7 @@
    behind them live here. */
 import type { Metadata } from 'next';
 import { Icon } from '@/components/ui/Icon';
+import { OG_IMAGE } from '@/lib/site';
 
 const DESCRIPTION =
   'How AIC tracks a creator sale on Amazon, from the tracking link to the monthly statement, and what brands and creators see.';
@@ -15,6 +16,7 @@ export const metadata: Metadata = {
     locale: 'en_US',
     title: 'How it works: AIC Creator Platform',
     description: DESCRIPTION,
+    images: [OG_IMAGE],
   },
 };
 

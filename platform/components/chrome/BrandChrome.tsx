@@ -48,8 +48,11 @@ export function BrandChrome({ search, chrome }: { search: SearchIndex; chrome: B
           </PanelTrigger>
           <div className="o-bar__end">
             <span className="o-bar__sync">
-              <i className="a-live" aria-hidden="true" />
-              <span className="o-bar__syncText">{'Synced ' + chrome.syncedAgo}</span>
+              {/* a brand Amazon has never synced: a grey dot and plain words, not the live dot with "Synced never" */}
+              <i className={chrome.syncedAgo === 'never' ? 'a-live -idle' : 'a-live'} aria-hidden="true" />
+              <span className="o-bar__syncText">
+                {chrome.syncedAgo === 'never' ? 'Not synced yet' : 'Synced ' + chrome.syncedAgo}
+              </span>
             </span>
             <TopBarRange />
             <Bell notes={chrome.notes} />

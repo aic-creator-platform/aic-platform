@@ -8,7 +8,15 @@ import { count, groups, round10 } from '@/lib/format';
 import { FUNNEL, type Metric, type Overview, type View } from '@/lib/overview';
 
 function Delta({ pct, days }: { pct: number; days: number }) {
-  const up = pct >= 0;
+  // no change: a plain grey 0%, not a green up arrow
+  if (pct === 0) {
+    return (
+      <span className="m-kpi__delta">
+        0%<span className="sr-only">{' change on the previous ' + days + ' days'}</span>
+      </span>
+    );
+  }
+  const up = pct > 0;
   return (
     <span className={'m-kpi__delta ' + (up ? '-good' : '-bad')}>
       <Icon name={up ? 'i-up' : 'i-down'} />
