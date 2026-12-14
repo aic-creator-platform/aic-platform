@@ -3,7 +3,9 @@
     "allow": [
       "mcp__claude-in-chrome__tabs_context_mcp",
       "ClaudeInChromeDomain(localhost:3000)",
-      "ClaudeInChromeDomain(127.0.0.1:3000)"
+      "ClaudeInChromeDomain(127.0.0.1:3000)",
+      "ClaudeInChromeDomain(dash.cloudflare.com)",
+      "ClaudeInChromeDomain(app.aicattribution.com)"
     ]
   }
 }

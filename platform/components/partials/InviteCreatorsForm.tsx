@@ -1,16 +1,18 @@
 'use client';
 /* AIC Creator Platform: the Invite creators form: choose the campaign (when there are several), search the list,
    pick creators, and the send button counts the picks ("Send 3 invites", then "3 invites sent"). The campaign's
-   rates fill the commission fields; changing the campaign refills them. Picks are sent by creator id. */
+   rates fill the commission fields; changing the campaign refills them. Picks are sent by creator id. With no open
+   campaign there is nothing to invite to, so the dialog says so and points to Create campaign instead. */
 import { useState, type ReactNode } from 'react';
 import { Img } from '@/components/media/Img';
-import { CheckedForm, FormConfirm } from '@/components/ui/Form';
+import { CheckedForm, FieldError, FormConfirm } from '@/components/ui/Form';
 import { Icon } from '@/components/ui/Icon';
 import { Seg } from '@/components/ui/Seg';
 import { InviteLinks } from './InviteLinks';
 import { inviteCreators } from '@/lib/actions/forms';
 import type { InviteDraft, InviteLink } from '@/lib/types';
 import { Dropdown } from '@/components/ui/Dropdown';
+import { ROUTES } from '@/lib/routes';
 
 const initials = (name: string) =>
   name
@@ -18,7 +20,9 @@ const initials = (name: string) =>
     .map((w) => w[0])
     .join('');
 
-const NO_RULES = {};
+/* the server refuses a rate over 100% too; this says so before sending */
+const RATE = { error: 'Use a number from 0 to 100.', max: 100 };
+const RULES = { rate_manychat: RATE, rate_facebook_bio_button: RATE, rate_link_in_bio: RATE };
 
 export function InviteCreatorsForm({
   draft: d,
@@ -42,8 +46,27 @@ export function InviteCreatorsForm({
   const [q, setQ] = useState('');
   const n = picked.size;
   const v = q.trim().toLowerCase();
+  if (!d.campaignId) {
+    // nothing to invite to yet ("Create link" used to do nothing here)
+    return (
+      <div>
+        {head}
+        <div className="m-dialog__body">
+          <p>
+            There&apos;s no open campaign to invite creators to yet. Create a campaign first, then invite creators to it
+            here, by picking them or with an invite link.
+          </p>
+        </div>
+        <div className="m-dialog__foot">
+          <a className="a-button -primary" href={ROUTES.adminCampaigns + '#create-campaign'}>
+            Create a campaign
+          </a>
+        </div>
+      </div>
+    );
+  }
   return (
-    <CheckedForm rules={NO_RULES} method="dialog">
+    <CheckedForm rules={RULES} method="dialog">
       {head}
       <div className="m-dialog__body m-inviteMode">
         <Seg
@@ -146,9 +169,11 @@ export function InviteCreatorsForm({
                     type="text"
                     inputMode="decimal"
                     defaultValue={String(rate)}
+                    aria-describedby={id + '-err'}
                   />
                   <span aria-hidden="true">%</span>
                 </span>
+                <FieldError name={name} id={id + '-err'} />
               </div>
             ))}
           </div>

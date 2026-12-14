@@ -61,7 +61,10 @@ export function InviteLinks({
   );
 
   const create = async () => {
-    if (!campaignId) return;
+    if (!campaignId) {
+      toast('Create a campaign first: an invite link joins creators to one.');
+      return;
+    }
     const a = await send(createInviteLink, {
       campaign: campaignId,
       cap: String(Math.max(1, Math.min(500, Math.round(Number(cap) || 0)))),

@@ -17,7 +17,9 @@ export async function DialogInviteCreators({ campaignId = 'winter-glow' }: { cam
         head={
           <div className="m-dialog__head">
             <h2 className="m-dialog__title" id="ic-title">
-              {d.campaigns && d.campaigns.length > 1 ? 'Invite creators' : 'Invite creators to ' + d.campaign}
+              {!d.campaignId || (d.campaigns && d.campaigns.length > 1)
+                ? 'Invite creators'
+                : 'Invite creators to ' + d.campaign}
             </h2>
             <DialogX />
           </div>
