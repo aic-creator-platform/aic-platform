@@ -7,6 +7,8 @@
 import { useState } from 'react';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Dialog, DialogX } from '@/components/ui/Dialog';
+import { submit } from '@/lib/actions';
+import { sendReconnectReminder } from '@/lib/actions/forms';
 import type { SocialConnection } from '@/lib/types';
 
 const compact = (n: number) =>
@@ -43,13 +45,19 @@ export function SocialConnections({
   connections,
   admin = false,
   name,
+  creatorId,
   returnTo = 'accounts',
+  instagramLogin = false,
 }: {
   connections: SocialConnection[];
   /** the admin creator detail: read-only rows with a reminder instead of Connect */
   admin?: boolean;
   /** the creator's first name, for the admin's reminder toast */
   name?: string;
+  /** the creator the admin's reminder email goes to */
+  creatorId?: string;
+  /** AIC's own Instagram login is set up; without it Instagram is connected through Facebook (its linked Page) */
+  instagramLogin?: boolean;
   /** where Instagram or Facebook sends the creator back to */
   returnTo?: 'accounts' | 'onboarding';
 }) {
@@ -57,6 +65,8 @@ export function SocialConnections({
   const rows = connections;
   const [sheet, setSheet] = useState<SocialConnection['platform'] | null>(null);
   const [busy, setBusy] = useState(false);
+  // where the creator actually signs in: Instagram itself, or Facebook when only Facebook login is set up
+  const via = sheet === 'Instagram' && !instagramLogin ? 'Facebook' : (sheet ?? 'Instagram');
 
   const connect = () => {
     if (!sheet) return;
@@ -98,7 +108,14 @@ export function SocialConnections({
                   <button
                     type="button"
                     className="a-button -secondary -sm m-conn__act"
-                    onClick={() => toast('Reminder sent to ' + (name ?? 'the creator'))}
+                    disabled={busy || !creatorId}
+                    onClick={async () => {
+                      if (!creatorId) return;
+                      setBusy(true);
+                      const ok = await submit(sendReconnectReminder, { creator_id: creatorId });
+                      setBusy(false);
+                      if (ok) toast('Reminder emailed to ' + (name ?? 'the creator'));
+                    }}
                   >
                     Send reminder
                   </button>
@@ -141,7 +158,9 @@ export function SocialConnections({
           </div>
           <div className="m-dialog__body">
             <p className="m-connSheet__lead">
-              {'You sign in on ' + (sheet ?? 'Instagram') + ' itself. AIC never sees your password.'}
+              {via === 'Facebook' && sheet === 'Instagram'
+                ? 'You sign in with Facebook, and tick the Page your Instagram is linked to: AIC reads Instagram through it. AIC never sees your password.'
+                : 'You sign in on ' + via + ' itself. AIC never sees your password.'}
             </p>
             <h3 className="m-connSheet__sub">What AIC reads</h3>
             <ul className="m-connSheet__list -yes">
@@ -161,7 +180,7 @@ export function SocialConnections({
           </div>
           <div className="m-dialog__foot">
             <button type="button" className="a-button -primary" onClick={connect} disabled={busy}>
-              {busy ? 'Connecting…' : 'Continue to ' + (sheet ?? 'Instagram')}
+              {busy ? 'Connecting…' : 'Continue to ' + via}
             </button>
           </div>
         </Dialog>

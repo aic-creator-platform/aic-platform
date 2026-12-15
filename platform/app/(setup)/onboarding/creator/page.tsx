@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { waysIn } from '@/lib/server/meta/provider';
 import { SocialConnections } from '@/components/partials/SocialConnections';
 import { CheckedInput, FieldError } from '@/components/ui/Form';
 import { Icon } from '@/components/ui/Icon';
@@ -156,7 +157,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
                   </div>
                   <div className="a-field">
                     <p className="a-field__label">Your accounts</p>
-                    <SocialConnections connections={connections} returnTo="onboarding" />
+                    <SocialConnections
+                      connections={connections}
+                      returnTo="onboarding"
+                      instagramLogin={waysIn().includes('instagram')}
+                    />
                   </div>
                   <div className="a-field">
                     <label className="a-field__label" htmlFor="cp-pay">

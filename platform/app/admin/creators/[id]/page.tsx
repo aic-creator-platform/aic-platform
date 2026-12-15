@@ -75,7 +75,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                   </div>
                 </div>
                 <div className="m-creatorCard__conn">
-                  <SocialConnections connections={connections} admin name={me.firstName} />
+                  <SocialConnections connections={connections} admin name={me.firstName} creatorId={me.id} />
                 </div>
                 <div className="m-statStrip">
                   <div className="m-statStrip__tile">

@@ -4,8 +4,10 @@
    checks the fields (Zod), who is asking (brand users for their own brand, admins for any) and answers through
    runAction. Every change is audited in its own transaction. */
 import { cookies } from 'next/headers';
+import { and, inArray, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { PLACEMENTS } from '@/db/schema';
+import { amazonConnections, PLACEMENTS } from '@/db/schema';
+import { queueBrandLinks } from '@/lib/server/amazon/jobs';
 import { list, runAction, uuid, type Answer } from '@/lib/server/action';
 import { audit } from '@/lib/server/audit';
 import { disconnect, queueRetry, saveProfile, startConnect } from '@/lib/server/amazon/connect';
@@ -188,8 +190,14 @@ export async function saveAmazonPublishers(f: Fields): Promise<Answer> {
       }
     }
     const before = await getSetting('amazon');
+    // every connected brand's waiting links are made now, not at the next daily sweep
+    const connected = await db()
+      .select({ brandId: amazonConnections.brandId })
+      .from(amazonConnections)
+      .where(and(inArray(amazonConnections.status, ['connected', 'failed']), isNotNull(amazonConnections.profileId)));
     await db().transaction(async (tx) => {
       await saveSetting(tx, 'amazon', { publishers: chosen }, { userId: v.userId });
+      for (const { brandId } of connected) await queueBrandLinks(tx, brandId);
       await audit(
         tx,
         v,

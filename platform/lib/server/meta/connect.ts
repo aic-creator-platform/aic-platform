@@ -30,6 +30,7 @@ type Actor = Pick<Viewer, 'userId' | 'role' | 'sessionId' | 'creatorId'>;
 export type ConnectStatus =
   | 'connected'
   | 'no-accounts'
+  | 'no-instagram'
   | 'account-taken'
   | 'missing-permissions'
   | 'unavailable'
@@ -297,6 +298,22 @@ export async function completeConnect(
     // another creator saved the same account between the check above and this write
     if (violatedUnique(err) === 'social_accounts_active_owner_uq') return 'account-taken';
     throw err;
+  }
+  // Facebook gave only Pages: the creator's Instagram is personal, not linked to a Page, or was left unticked. Say so
+  // (the Pages stay connected) unless an Instagram account is already read some other way
+  if (kind === 'facebook' && !found.some((f) => f.platform === 'instagram')) {
+    const [ig] = await db()
+      .select({ id: socialAccounts.id })
+      .from(socialAccounts)
+      .where(
+        and(
+          eq(socialAccounts.creatorId, c.id),
+          eq(socialAccounts.platform, 'instagram'),
+          eq(socialAccounts.active, true),
+        ),
+      )
+      .limit(1);
+    if (!ig) return 'no-instagram';
   }
   return 'connected';
 }

@@ -299,7 +299,9 @@ export async function saveProfile(
   if (!found) throw new ActionError('That profile isn’t on the connected Amazon account. Pick one from the list.');
   const { profile, advertisers } = found;
   if (!advertisers.length) {
-    throw new ActionError('Amazon lists no Attribution advertiser on that profile. Pick another profile.');
+    throw new ActionError(
+      'Amazon lists no Amazon Attribution advertiser on that profile yet. Open Amazon Attribution once in your Amazon Ads console (Measurement & reporting, then Amazon Attribution) so Amazon sets it up, then try again here, or pick another profile.',
+    );
   }
   const advertiser = advertiserId
     ? advertisers.find((a) => a.id === advertiserId)

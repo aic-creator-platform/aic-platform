@@ -22,6 +22,7 @@ import {
 } from '@/lib/server/money/dates';
 import { payoutBatches, reconciliation } from '@/lib/server/money/export';
 import { getSetting, getSettingSecret, maskWebhook } from '@/lib/server/settings';
+import { listPublishers } from '@/lib/server/amazon/links';
 import { campaignRates, creatorCampaignRates } from '@/lib/server/rates';
 import { requireActor } from '@/lib/server/viewer';
 import { MONTHS_LONG } from '@/lib/format';
@@ -135,6 +136,8 @@ function creatorPhoto(key: string | null | undefined, seed: string): string {
 
 const ADS_STATE: Record<string, string> = {
   connected: 'Connected',
+  // connected, but no advertiser profile chosen yet: nothing syncs and no links are made until the brand picks one
+  'needs-profile': 'Choose profile',
   failed: 'Failed',
   expired: 'Expired',
   disconnected: 'Not connected',
@@ -145,7 +148,9 @@ const ADS_STATE: Record<string, string> = {
 export async function listBrands(): Promise<TableData> {
   await requireActor('admin');
   const rows = (await db().execute(sql`
-    select b.id, b.slug, b.name, b.marketplace, ac.status as ads, ac.last_sync_at,
+    select b.id, b.slug, b.name, b.marketplace,
+      case when ac.status = 'connected' and ac.profile_id is null then 'needs-profile' else ac.status::text end as ads,
+      ac.last_sync_at,
       exists (select 1 from invites i where i.brand_id = b.id and i.kind = 'brand-user' and i.accepted_at is null
               and i.revoked_at is null and i.expires_at > now()) as invite_open,
       (select count(*)::int from campaigns c where c.brand_id = b.id and c.status <> 'archived') as campaigns,
@@ -212,7 +217,8 @@ export async function getBrandConnection(
   if (!isId(brandId)) return { status: 'Not connected', tone: 'settling', lastSync: 'Never', accountType: 'seller' };
   const c = await clock();
   const [r] = await rowsOf<{ status: string | null; last_sync_at: Date | null; account_type: string | null }>(sql`
-    select ac.status, ac.last_sync_at, b.account_type
+    select case when ac.status = 'connected' and ac.profile_id is null then 'needs-profile' else ac.status::text end
+        as status, ac.last_sync_at, b.account_type
     from brands b left join amazon_connections ac on ac.brand_id = b.id
     where b.id = ${brandId}::uuid`);
   const status = r?.status ? ADS_STATE[r.status] : 'Not connected';
@@ -1052,6 +1058,43 @@ export async function listSyncStatus(): Promise<TableData> {
   return { head: ['Brand', 'Last good sync', 'Status', 'Message', 'Id'], rows: view.map((v) => v.row) };
 }
 
+/** what each kind of background job is, in the admin's words */
+const JOB_KIND_NAME: Record<string, string> = {
+  'email.send': 'Emails',
+  'discord.send': 'Discord notifications',
+  'webhooks.deliver': 'Webhooks',
+  'amazon.sync': 'Amazon Ads syncs',
+  'amazon.links': 'Amazon tracking links',
+  'amazon.links-brand': 'Amazon tracking links',
+  'meta.sync': 'Instagram and Facebook syncs',
+  'statements.recompute': 'Statement updates',
+  'statements.notify': 'Statement emails',
+  'reports.weekly': 'Weekly reports',
+  'reports.monthly': 'Monthly reports',
+};
+
+/** Background jobs that ran out of retries in the last 14 days, by kind, newest first: emails, Discord
+    notifications, webhooks and syncs that never went out would otherwise only show in the Worker's log. Admins only. */
+export async function listFailedJobs(): Promise<TableData> {
+  await requireActor('admin');
+  const rows = await rowsOf<{ kind: string; n: number; last_at: Date; last_error: string | null }>(sql`
+    select kind, count(*)::int as n, max(finished_at) as last_at,
+      (array_agg(last_error order by finished_at desc nulls last))[1] as last_error
+    from jobs
+    where status = 'failed' and finished_at > now() - interval '14 days'
+    group by kind
+    order by max(finished_at) desc`);
+  return {
+    head: ['Job', 'Failed', 'Last failed', 'Last error'],
+    rows: rows.map((r) => [
+      JOB_KIND_NAME[r.kind] ?? r.kind,
+      String(num(r.n)),
+      ago(new Date(r.last_at)),
+      r.last_error || 'No error was recorded.',
+    ]),
+  };
+}
+
 /** Creators by status across every brand: active, invited, and applications waiting for review. Admins only. */
 export async function getCreatorCounts(): Promise<{ all: number; active: number; invited: number; applied: number }> {
   await requireActor('admin');
@@ -1179,7 +1222,8 @@ export async function getAdminOverview(): Promise<AdminOverviewData> {
     rowsOf<{ applications: number; not_connected: number }>(sql`
       select (select count(*)::int from applications where status in ('new', 'under-review')) as applications,
         (select count(*)::int from brands b where b.archived_at is null and not exists (
-          select 1 from amazon_connections ac where ac.brand_id = b.id and ac.status in ('connected', 'failed')))
+          select 1 from amazon_connections ac where ac.brand_id = b.id and ac.status in ('connected', 'failed')
+            and ac.profile_id is not null))
           as not_connected`),
     rowsOf<{ month: string; n: number }>(sql`
       select to_char(month, 'YYYY-MM') as month, count(*)::int as n from statements where status = 'approved'
@@ -1455,6 +1499,32 @@ export async function getPlatformSettings(): Promise<PlatformSettings> {
     whiteLabel,
     subscriptions: { endpointUrl: subs.endpointUrl },
   };
+}
+
+/** The Amazon Attribution publisher chosen for each placement, and Amazon's list to choose from (read through any
+    connected brand). `publishers` is [] when no brand has connected yet, null when Amazon didn't answer. Creator
+    links are only made for a placement once its publisher is chosen. Admins only. */
+export async function getAmazonPublisherSettings(): Promise<{
+  chosen: Record<'manychat' | 'link-in-bio' | 'facebook-bio-button', string>;
+  publishers: { id: string; name: string }[] | null;
+}> {
+  await requireActor('admin');
+  const setting = await getSetting('amazon');
+  let publishers: { id: string; name: string }[] | null;
+  try {
+    // the Settings page shouldn't wait on Amazon's retries: past 8 seconds it says Amazon didn't answer
+    const all = await Promise.race([
+      listPublishers(),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 8_000)),
+    ]);
+    // links use Amazon's non-macro template tag, so a macro-only publisher can't be used for them
+    const usable = all.filter((p) => !p.macroEnabled);
+    publishers = (usable.length ? usable : all).map((p) => ({ id: p.id, name: p.name }));
+  } catch (err) {
+    console.warn('[amazon] listing publishers for Settings failed: ' + (err instanceof Error ? err.name : 'unknown'));
+    publishers = null;
+  }
+  return { chosen: setting.publishers, publishers };
 }
 
 /** What the two Discord messages look like, from the latest application and the latest creator onboarding. */

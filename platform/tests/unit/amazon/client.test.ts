@@ -143,7 +143,7 @@ describe('Login with Amazon', () => {
 });
 
 describe('Amazon Ads API', () => {
-  it('lists profiles with the right headers, keeps 64-bit ids exact and drops legacy Attribution profiles', async () => {
+  it('lists profiles with the right headers, keeps 64-bit ids exact and sets Attribution profiles aside when there are others', async () => {
     const body =
       '[{"profileId":4398046511104123,"countryCode":"US","currencyCode":"USD","timezone":"America/Los_Angeles",' +
       '"accountInfo":{"marketplaceStringId":"ATVPDKIKX0DER","id":"A1","type":"seller","name":"Haverly Skin"}},' +
@@ -163,6 +163,20 @@ describe('Amazon Ads API', () => {
     expect(calls[0].headers.get('amazon-advertising-api-clientid')).toBe('amzn1.application-oa2-client.test');
     expect(calls[0].headers.get('amazon-advertising-api-scope')).toBeNull();
     expect(calls[0].redirect).toBe('error');
+  });
+
+  it('uses Attribution-subtype profiles only when the account has no other', async () => {
+    const body =
+      '[{"profileId":3000000009,"countryCode":"US","accountInfo":{"type":"seller","subType":"AMAZON_ATTRIBUTION","name":"Attribution"}},' +
+      '{"profileId":3000000011,"countryCode":"US","accountInfo":{"type":"seller","subType":"KDP_AUTHOR","name":"Books"}}]';
+    const { client } = harness(() => new Response(body, { status: 200 }));
+    const profiles = await client.listProfiles({ region: 'na', accessToken: 'Atza|t', brandId: 'b1' });
+    expect(profiles.map((p) => p.profileId)).toEqual(['3000000011']);
+    const only =
+      '[{"profileId":3000000009,"countryCode":"US","accountInfo":{"type":"seller","subType":"AMAZON_ATTRIBUTION","name":"Attribution"}}]';
+    const { client: c2 } = harness(() => new Response(only, { status: 200 }));
+    const fallback = await c2.listProfiles({ region: 'na', accessToken: 'Atza|t', brandId: 'b1' });
+    expect(fallback.map((p) => p.profileId)).toEqual(['3000000009']);
   });
 
   it('sends the profile as the scope, and reads publishers and template tags', async () => {

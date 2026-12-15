@@ -54,6 +54,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
   ]);
   /* the profile picker: Amazon's live list, only while a connected brand has none chosen */
   let profiles: ProfileOption[] | null = null;
+  // Amazon not answering isn't "no profile": the brand is told to try again, not to reconnect another account
+  let profilesFailed = false;
   if (conn.needsProfile) {
     try {
       profiles = (await listProfilesFor(v, brandId)).map((p) => ({
@@ -62,8 +64,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
         countryCode: p.countryCode,
         advertisers: p.advertisers,
       }));
-    } catch {
-      profiles = [];
+    } catch (err) {
+      const line =
+        err && typeof (err as { logLine?: unknown }).logLine === 'function'
+          ? (err as { logLine(): string }).logLine()
+          : err instanceof Error
+            ? err.name
+            : 'unknown';
+      console.warn(`[amazon] listing profiles for brand ${brandId} on Settings failed: ${line}`);
+      profilesFailed = true;
     }
   }
   return (
@@ -99,6 +108,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
                     lastError={conn.lastError}
                     result={result}
                     profiles={profiles}
+                    profilesFailed={profilesFailed}
                     syncQueued={queued}
                     brand={brand.name}
                     brandId={brandId}

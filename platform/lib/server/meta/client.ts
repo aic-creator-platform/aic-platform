@@ -509,12 +509,17 @@ export function liveClient(cfg: LiveConfig): MetaClient {
         }
         return out;
       }
-      const counts = await g<{
-        likes?: { summary?: { total_count?: number } };
-        comments?: { summary?: { total_count?: number } };
-      }>('/' + m.externalId, c.token, { fields: 'likes.summary(true).limit(0),comments.summary(true).limit(0)' });
-      out.likes = num(counts.likes?.summary?.total_count);
-      out.comments = num(counts.comments?.summary?.total_count);
+      try {
+        const counts = await g<{
+          likes?: { summary?: { total_count?: number } };
+          comments?: { summary?: { total_count?: number } };
+        }>('/' + m.externalId, c.token, { fields: 'likes.summary(true).limit(0),comments.summary(true).limit(0)' });
+        out.likes = num(counts.likes?.summary?.total_count);
+        out.comments = num(counts.comments?.summary?.total_count);
+      } catch (err) {
+        // counts on a Page's videos may need a permission AIC doesn't ask for: the post itself still counts
+        if (!(err instanceof MetaError) || err.kind === 'auth' || err.kind === 'rate') throw err;
+      }
       try {
         const r = await g<Insight>('/' + m.externalId + '/video_insights', c.token, {
           metric: 'total_video_views,total_video_impressions_unique,total_video_avg_time_watched',

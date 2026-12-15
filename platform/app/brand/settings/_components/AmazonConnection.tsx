@@ -1,7 +1,7 @@
 'use client';
 /* AIC Creator Platform: the Amazon Ads connection card in brand settings. Connect and Reconnect ask the server for
    Amazon's consent address and send the browser there (connectAmazonAds); Amazon's answer comes back as ?amazon=,
-   shown in the banner. Once connected with several profiles (or a vendor profile with several advertisers) the
+   shown in the banner (lib/amazon-result.ts). Once connected with several profiles (or a vendor profile with several advertisers) the
    person picks the one that runs the brand. Retry sync queues a sync now; Disconnect is confirmed in its dialog. */
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -10,6 +10,7 @@ import { AmazonProfileFields, type ProfileOption } from '@/components/partials/A
 import { DialogOpen, useDialogDone } from '@/components/ui/Dialogs';
 import { Icon } from '@/components/ui/Icon';
 import { fieldsOf, send } from '@/lib/actions';
+import { amazonResultText } from '@/lib/amazon-result';
 import { connectAmazonAds, retrySync, saveAdvertiserProfile } from '@/lib/actions/forms';
 
 export type { ProfileOption };
@@ -24,40 +25,6 @@ const PILL: Record<Status, { cls: string; text: string }> = {
   none: { cls: '-settling', text: 'Not connected' },
 };
 
-/** what each ?amazon= answer from the callback says (a fixed list; never raw error text) */
-function resultText(result: string, brand: string): string | null {
-  switch (result) {
-    case 'connected':
-      return 'Amazon Ads is connected. Tracking links and the first sync are on their way.';
-    case 'choose-profile':
-      return 'Amazon Ads is connected. Choose the advertiser profile that runs ' + brand + '.';
-    case 'no-profile':
-      return (
-        'Amazon Ads is connected, but that Amazon account has no advertiser profile AIC can use. Reconnect with the account that runs ' +
-        brand +
-        "'s ads."
-      );
-    case 'advertiser-taken':
-      return (
-        'That Amazon advertiser is already connected to another brand on AIC. Connect the Amazon account that runs ' +
-        brand +
-        '.'
-      );
-    case 'denied':
-      return 'Amazon Ads was not connected: access was declined on Amazon’s page.';
-    case 'expired':
-      return 'That took too long, so Amazon Ads was not connected. Try again.';
-    case 'failed':
-      return 'Amazon didn’t confirm the connection. Try again in a moment.';
-    case 'busy':
-      return 'Too many tries. Wait a few minutes and try again.';
-    case 'error':
-      return 'Amazon Ads couldn’t be connected from that link. Try again from here.';
-    default:
-      return null;
-  }
-}
-
 const fail = (error: string) => window.dispatchEvent(new CustomEvent('aic:action-error', { detail: error }));
 
 export function AmazonConnection({
@@ -68,6 +35,7 @@ export function AmazonConnection({
   lastError,
   result,
   profiles,
+  profilesFailed = false,
   syncQueued,
   brand,
   brandId,
@@ -80,6 +48,8 @@ export function AmazonConnection({
   lastError: string | null;
   result: string | null;
   profiles: ProfileOption[] | null;
+  /** Amazon didn't answer when asked for the profiles (not the same as having none) */
+  profilesFailed?: boolean;
   syncQueued: boolean;
   brand: string;
   brandId: string;
@@ -97,7 +67,7 @@ export function AmazonConnection({
 
   const live = !disconnected && (status === 'connected' || status === 'failed');
   const shown: Status = disconnected ? 'disconnected' : status;
-  const note = result ? resultText(result, brand) : null;
+  const note = result ? amazonResultText(result, brand) : null;
 
   async function connect() {
     setBusy('connect');
@@ -163,6 +133,12 @@ export function AmazonConnection({
             Save profile
           </button>
         </form>
+      )}
+      {live && needsProfile && profilesFailed && (
+        <p className="u-note">
+          Amazon didn’t answer when AIC asked for your advertiser profiles. Reload this page in a moment to choose one.
+          If it keeps happening, let the AIC team know.
+        </p>
       )}
       {live && needsProfile && profiles && profiles.length === 0 && (
         <p className="u-note">

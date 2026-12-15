@@ -367,17 +367,20 @@ export function addDays(iso: string, n: number): string {
 export function eligibleProfiles(raw: unknown): AmazonProfile[] {
   if (!Array.isArray(raw)) return [];
   const out: AmazonProfile[] = [];
+  // Attribution-subtype profiles are set aside: used only when the account has no other profile (an advertiser on
+  // Amazon Attribution without Sponsored Ads may have nothing else), so the advertiser lookup can still try them
+  const attributionOnly: AmazonProfile[] = [];
   for (const p of raw) {
     if (!p || typeof p !== 'object') continue;
     const r = p as Record<string, unknown>;
     const info = (r.accountInfo && typeof r.accountInfo === 'object' ? r.accountInfo : {}) as Record<string, unknown>;
-    if (info.subType === 'AMAZON_ATTRIBUTION') continue;
+    const into = info.subType === 'AMAZON_ATTRIBUTION' ? attributionOnly : out;
     const type = info.type;
     if (type !== 'seller' && type !== 'vendor' && type !== 'agency') continue;
     const profileId = typeof r.profileId === 'string' || typeof r.profileId === 'number' ? String(r.profileId) : '';
     if (!/^\d{1,20}$/.test(profileId)) continue;
     const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '');
-    out.push({
+    into.push({
       profileId,
       countryCode: text(r.countryCode, 8),
       currencyCode: text(r.currencyCode, 8),
@@ -387,7 +390,7 @@ export function eligibleProfiles(raw: unknown): AmazonProfile[] {
       marketplaceId: typeof info.marketplaceStringId === 'string' ? info.marketplaceStringId.slice(0, 40) : null,
     });
   }
-  return out;
+  return out.length ? out : attributionOnly;
 }
 
 /** the non-macro template tags in either shape Amazon documents: { advertiserAttributionTagMap: {...} } or the
@@ -673,7 +676,15 @@ export function liveClient(opts: LiveClientOptions): AmazonClient {
     async listPublishers(call) {
       const { text } = await api(call, 'GET', '/attribution/publishers', 'the publishers');
       const body = parse(text, 'the publishers') as Record<string, unknown> | null;
-      const list = body && Array.isArray(body.publisher) ? body.publisher : Array.isArray(body) ? body : null;
+      // Amazon's spec names the list "publisher"; some clients document "publishers": take either, or a bare array
+      const list =
+        body && Array.isArray(body.publisher)
+          ? body.publisher
+          : body && Array.isArray(body.publishers)
+            ? body.publishers
+            : Array.isArray(body)
+              ? body
+              : null;
       if (!list) throw new AmazonResponseError('the publishers');
       const out: AmazonPublisher[] = [];
       for (const p of list as Record<string, unknown>[]) {

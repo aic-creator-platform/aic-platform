@@ -12,10 +12,14 @@ import { landingFor } from '@/lib/auth';
 import { EMAIL } from '@/lib/hooks/useFormCheck';
 import { useSearchParam } from '@/lib/hooks/useUrl';
 
-/** what each ?error= from Google or Discord means for the person (codes from Better Auth) */
+const NO_ACCOUNT =
+  'There’s no AIC account for that email. Use the email your invite went to, or sign in with your password.';
+
+/** what each ?error= from Google or Discord means for the person (codes from Better Auth, which adds its own error
+    to the errorCallbackURL; signup_disabled is an email with no account here, since nobody signs up this way) */
 const OAUTH_ERRORS: Record<string, string> = {
-  'no-account':
-    'There’s no AIC account for that email. Use the email your invite went to, or sign in with your password.',
+  signup_disabled: NO_ACCOUNT,
+  'no-account': NO_ACCOUNT,
   access_denied: 'Sign in was cancelled. Try again, or use your password.',
   account_not_linked:
     'That account’s email isn’t verified, so it can’t be used to sign in. Verify it there, or use your password.',
@@ -50,7 +54,8 @@ export function SignInForm() {
       body: JSON.stringify({
         provider,
         callbackURL: '/signed-in' + (next ? '?next=' + encodeURIComponent(next) : ''),
-        errorCallbackURL: '/sign-in?' + (next ? 'next=' + encodeURIComponent(next) + '&' : '') + 'error=no-account',
+        // no error of our own here: Better Auth appends ?error=<code>, and a second error= would hide it
+        errorCallbackURL: '/sign-in' + (next ? '?next=' + encodeURIComponent(next) : ''),
       }),
     });
     const body = (await res.json().catch(() => null)) as { url?: string } | null;
@@ -140,7 +145,10 @@ export function SignInForm() {
           />
         </div>
         <p className="m-formStatus -fail" id="si-err" role="alert">
-          {error || (oauthError ? (OAUTH_ERRORS[oauthError] ?? OAUTH_ERRORS['no-account']) : '')}
+          {error ||
+            (oauthError
+              ? (OAUTH_ERRORS[oauthError] ?? 'That sign in didn’t work. Try again, or sign in with your password.')
+              : '')}
         </p>
         <button className="a-button -primary -block" type="submit">
           Sign in with email

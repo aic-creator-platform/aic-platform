@@ -47,8 +47,10 @@ export function kick() {
   try {
     const flag = kickedThisRequest();
     if (flag.done) return;
+    // Cloudflare gives work after the response 30 seconds (waitUntil): stop claiming after 10, so the job in hand
+    // can finish; whatever is left runs from the scheduler within 5 minutes
     after(async () => {
-      await runDueJobs({ limit: 25, kinds: QUICK_KINDS });
+      await runDueJobs({ limit: 25, kinds: QUICK_KINDS, budgetMs: 10_000 });
     });
     flag.done = true;
   } catch {
@@ -72,9 +74,17 @@ export async function runDueJobs({
   const started = Date.now();
   const d = db();
   // a job left 'running' past its lease belongs to a runner that died: put it back in the queue (long kinds such as
-  // syncs get 30 minutes; handlers are written so running twice does no harm)
+  // syncs get 30 minutes; handlers are written so running twice does no harm). That counts as a failed attempt, with
+  // the same backoff and limit, so a job that kills its run every time (a Worker CPU or memory limit) ends as failed
+  // instead of being retried, first in line, forever.
   await d.execute(
-    sql`update jobs set status = 'queued', locked_at = null where status = 'running'
+    sql`update jobs set
+          status = case when attempts >= max_attempts then 'failed'::job_status else 'queued'::job_status end,
+          finished_at = case when attempts >= max_attempts then now() else finished_at end,
+          locked_at = null,
+          last_error = 'the run stopped before this job finished',
+          run_at = now() + make_interval(mins => least(60, power(2, greatest(0, attempts - 1)))::int)
+        where status = 'running'
         and locked_at < now() - case when kind in ('email.send', 'discord.send', 'amazon.links') then interval '10 minutes' else interval '30 minutes' end`,
   );
   const kindFilter = kinds?.length

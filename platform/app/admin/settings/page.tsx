@@ -6,6 +6,7 @@ import { Icon } from '@/components/ui/Icon';
 import { Money } from '@/components/ui/Money';
 import { Tab, TabPanel, Tabs } from '@/components/ui/Tabs';
 import {
+  getAmazonPublisherSettings,
   getBrand,
   getBrandOverview,
   getDiscordPreview,
@@ -18,6 +19,7 @@ import { ROUTES } from '@/lib/routes';
 import { options } from '@/lib/tables';
 import { SubscriptionHook } from './_components/SubscriptionHook';
 import { CreateKeyDialog } from '@/components/partials/CreateKeyDialog';
+import { AmazonPublishers } from './_components/AmazonPublishers';
 import { DiscordSettings } from './_components/DiscordSettings';
 import { WhiteLabel } from './_components/WhiteLabel';
 import { requireArea } from '@/lib/server/viewer';
@@ -50,12 +52,13 @@ export default async function Page() {
   await requireArea('admin');
   // the screens that show one brand take the first one; a platform with none yet shows them empty
   const first = await firstBrandRef();
-  const [ps, dp, brand, ov, brands] = await Promise.all([
+  const [ps, dp, brand, ov, brands, amazonPublishers] = await Promise.all([
     getPlatformSettings(),
     getDiscordPreview(),
     first ? getBrand(first) : null,
     first ? getBrandOverview(first) : null,
     listBrands(),
+    getAmazonPublisherSettings(),
   ]);
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>
@@ -83,6 +86,14 @@ export default async function Page() {
                     AIC needs its own Amazon Ads API access as a tool provider. Each brand then connects its own Amazon
                     Ads account.
                   </p>
+                  <div className="o-settings__section">
+                    <h3 className="o-settings__title">Publisher for each placement</h3>
+                    <p className="o-settings__body">
+                      Amazon Attribution tags every creator link to a publisher. Choose one for each placement: links
+                      for a placement are made only once it has one.
+                    </p>
+                    <AmazonPublishers chosen={amazonPublishers.chosen} publishers={amazonPublishers.publishers} />
+                  </div>
                 </TabPanel>
                 <TabPanel className="o-settings__panel" id="sp-dis" tab="discord" tabIndex={0}>
                   <h2 className="o-settings__title">Discord notifications</h2>

@@ -104,6 +104,7 @@ const ACTION: Record<string, [key: string, label: string]> = {
   'campaign.create': ['campaign.create', 'Campaign created'],
   'creator.placements.update': ['creator.placements.update', 'Placements changed'],
   'creator.profile.update': ['creator.profile.update', 'Profile updated'],
+  'creator.reconnect_reminder': ['creator.reconnect_reminder', 'Reconnect reminder sent'],
   'setting.update': ['setting.update', 'Settings changed'],
   'report_schedule.set': ['report_schedule.set', 'Report emails changed'],
 };

@@ -6,6 +6,7 @@ import { Icon } from '@/components/ui/Icon';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { ConnectStep, StepForm, StepItem, StepSr, StepView, Steps } from '@/components/ui/Steps';
 import { connectAmazonAds, createBrandAccount, saveAdvertiserProfile } from '@/lib/actions/forms';
+import { AMAZON_NOT_CONNECTED, amazonResultText } from '@/lib/amazon-result';
 import { getAmazonConnection } from '@/lib/data/brand';
 import { getBrandOnboarding, getBrandOnboardingForViewer } from '@/lib/data/invites';
 import { listProfilesFor } from '@/lib/server/amazon/connect';
@@ -29,9 +30,15 @@ const STEPS: [string, string][] = [
   ['profile', 'Choose profile and marketplace'],
 ];
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ t?: string }> }) {
-  const inv = (await getBrandOnboarding((await searchParams).t)) ?? (await getBrandOnboardingForViewer());
+export default async function Page({ searchParams }: { searchParams: Promise<{ t?: string; amazon?: string }> }) {
+  const sp = await searchParams;
+  const inv = (await getBrandOnboarding(sp.t)) ?? (await getBrandOnboardingForViewer());
   if (!inv) return <ExpiredLink />;
+  // a connect attempt that didn't finish comes back to the Connect step: say why, as brand settings does
+  const notConnected =
+    sp.amazon && (AMAZON_NOT_CONNECTED as readonly string[]).includes(sp.amazon)
+      ? amazonResultText(sp.amazon, inv.brand)
+      : null;
   const profiles = await profileChoices();
   // no token means they're signed in with the account made already: start after the account step, never offer it again
   const start = inv.token ? 'account' : 'connect';
@@ -45,7 +52,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
           { param: 'step', value: '2', step: 'connect' },
           { param: 'amazon', value: 'choose-profile', step: 'profile' },
           { param: 'amazon', value: 'connected', step: 'connected' },
-          ...['no-profile', 'advertiser-taken', 'denied', 'expired', 'failed', 'error', 'busy'].map((value) => ({
+          ...AMAZON_NOT_CONNECTED.map((value) => ({
             param: 'amazon',
             value,
             step: 'connect',
@@ -137,6 +144,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
                   clicks, detail page views, add-to-carts, purchases, units sold and sales. You&apos;ll sign in with
                   Amazon and approve access there.
                 </p>
+                {notConnected && (
+                  <div className="m-banner -fail" role="status">
+                    <Icon name="i-info" />
+                    <p className="m-banner__text">{notConnected}</p>
+                  </div>
+                )}
                 <div className="m-banner">
                   <Icon name="i-info" />
                   <p className="m-banner__text">

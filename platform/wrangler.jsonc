@@ -6,7 +6,10 @@
   "name": "aic-platform",
   "main": "worker.ts",
   "compatibility_date": "2026-12-08",
-  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  /* fetch_redirect_error: the Amazon client, Discord and outgoing webhooks call fetch with redirect: 'error' (a token
+     must never follow a redirect to another host). Without this flag Workers throws on that option before sending
+     anything, so every call failed: tests/unit/workers-compat.test.ts keeps the flag here. */
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public", "fetch_redirect_error"],
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS",
@@ -27,7 +30,9 @@
   /* Database through Hyperdrive (pools connections next to Supabase, so each request skips the slow connect).
      Needs Workers Paid: on the Free plan's 10 ms of CPU a request, pages failed now and then with error 1102,
      "Worker exceeded resource limits" (the account moved to Workers Paid on 14 Dec). Its origin must be Supabase's
-     Session pooler (port 5432): on the transaction pooler (6543) every query hung.
+     Session pooler (port 5432): on the transaction pooler (6543) every query hung. Its query cache is off (set on
+     the Hyperdrive config itself, 15 Dec): a cached read ignores writes for up to a minute, so a brand that had just
+     connected still showed "Not connected" and a new password was refused.
      lib/server/db.ts uses the binding when it's there; without it the app connects straight to DATABASE_URL.
      localConnectionString is only for Wrangler's local stand-in (the deploy command refuses a Hyperdrive binding
      without one, and it must name a user and a password, so "local-only" stands in for the password: the real one
