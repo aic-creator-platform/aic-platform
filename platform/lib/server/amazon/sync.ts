@@ -342,6 +342,27 @@ export function unsplitRows(fold: ReportFold, groups: GroupFold, brand: BrandGro
   return out;
 }
 
+/** one log line per sync: per AIC campaign and day (the last 7 with anything), Amazon's campaign clicks against the
+    links' clicks, so a gap between the console and the links can be traced. Counts only, nothing secret. */
+export function groupSummary(brandId: string, fold: ReportFold, grouped: GroupFold, unsplit: UnsplitRow[]): string {
+  const links = new Map<string, number>();
+  for (const { linkId, day, m } of fold.perLink.values()) {
+    const g = fold.linkGroup.get(linkId);
+    if (g) links.set(g.campaign + '|' + day, (links.get(g.campaign + '|' + day) ?? 0) + m.clicks);
+  }
+  const keys = new Set([...grouped.campaign.keys(), ...links.keys()]);
+  const days = [...keys]
+    .sort()
+    .slice(-7)
+    .map(
+      (k) => `${k.replace('|', ' ')}: amazon ${grouped.campaign.get(k)?.m.clicks ?? '-'} / links ${links.get(k) ?? 0}`,
+    );
+  return (
+    `[amazon] grouped reports for brand ${brandId}: ${grouped.rowsIn} rows, ${grouped.campaign.size} campaign-days and ` +
+    `${grouped.adGroup.size} creator-days ours, ${unsplit.length} unsplit rows; clicks ${days.join('; ') || 'none'}`
+  );
+}
+
 /** replace the window's figures with the folded report's, for one brand, inside `tx` */
 export async function writeReport(
   tx: Tx,
@@ -574,6 +595,7 @@ export async function syncBrand(brandId: string, opts: SyncOptions = {}): Promis
       );
     }
     const unsplit = grouped.ok ? unsplitRows(fold, grouped, groups) : [];
+    if (grouped.ok && groups.campaigns.size) console.info(groupSummary(brandId, fold, grouped, unsplit));
     const counts = await db().transaction(async (tx) => {
       const c = await writeReport(tx, brandId, window, fold, unsplit);
       const done = new Date();
