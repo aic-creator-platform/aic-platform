@@ -239,6 +239,9 @@ export class GroupFold {
   rowsIn = 0;
   /** false when Amazon refused the grouped report: the unsplit rows are then cleared, not guessed */
   ok = true;
+  /** a few rows that matched none of the brand's campaigns or ad groups, as "level campaignId/name adGroupId/name"
+      (Amazon's ids and our tag values, nothing secret), for the log when nothing matched */
+  readonly unplaced = new Set<string>();
 
   constructor(
     private readonly groups: BrandGroups,
@@ -250,6 +253,16 @@ export class GroupFold {
     this.adGroup.clear();
     this.rowsIn = 0;
     this.ok = true;
+    this.unplaced.clear();
+  }
+
+  private note(r: GroupRow): void {
+    if (this.unplaced.size < 8) {
+      this.unplaced.add(
+        `${r.level} ${r.campaignId}/${r.campaignName ?? '-'}` +
+          (r.level === 'ADGROUP' ? ` ${r.adGroupId ?? '-'}/${r.adGroupName ?? '-'}` : ''),
+      );
+    }
   }
 
   /** our aa_campaignid for a row: Amazon may send it as the id or as the name */
@@ -263,7 +276,10 @@ export class GroupFold {
     for (const r of rows) {
       if (r.date < this.window.startDate || r.date > this.window.endDate) continue;
       const aa = this.campaignOf(r);
-      if (!aa) continue;
+      if (!aa) {
+        this.note(r);
+        continue;
+      }
       if (r.level === 'CAMPAIGN') {
         const k = aa + '|' + r.date;
         const cur = this.campaign.get(k) ?? { aa, day: r.date, m: zeroMetrics() };
@@ -272,7 +288,10 @@ export class GroupFold {
         continue;
       }
       const aaGroup = [r.adGroupId, r.adGroupName].find((v) => v && this.groups.adGroups.has(aa + '/' + v));
-      if (!aaGroup) continue;
+      if (!aaGroup) {
+        this.note(r);
+        continue;
+      }
       const k = aa + '/' + aaGroup + '|' + r.date;
       const cur = this.adGroup.get(k) ?? { aa, aaGroup, day: r.date, m: zeroMetrics() };
       for (const m of METRICS) cur.m[m] = clampInt(cur.m[m] + r[m]);
@@ -547,6 +566,13 @@ export async function syncBrand(brandId: string, opts: SyncOptions = {}): Promis
       { client: opts.client, now },
     );
     rowsIn = fold.rowsIn;
+    if (grouped.ok && groups.campaigns.size && !grouped.campaign.size && !grouped.adGroup.size) {
+      // nothing in the grouped reports was ours: say what Amazon sent, so the matching can be put right
+      console.warn(
+        `[amazon] grouped reports for brand ${brandId}: ${grouped.rowsIn} rows, none matched its campaigns ` +
+          `(${[...groups.campaigns.keys()].slice(0, 5).join(', ')}); some rows: ${[...grouped.unplaced].join('; ') || 'none'}`,
+      );
+    }
     const unsplit = grouped.ok ? unsplitRows(fold, grouped, groups) : [];
     const counts = await db().transaction(async (tx) => {
       const c = await writeReport(tx, brandId, window, fold, unsplit);
