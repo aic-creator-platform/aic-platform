@@ -1,5 +1,5 @@
 /* AIC Creator Platform: secrets at rest and one-time tokens. Web Crypto only, so the same code runs on Node
-   (Netlify, local) and on Cloudflare Workers.
+   (local) and on Cloudflare Workers.
 
    - encryptSecret / decryptSecret: AES-256-GCM with a random 96-bit IV per value. Each value records which key
      sealed it (the key's id), so rotating ENCRYPTION_KEY keeps older values readable through

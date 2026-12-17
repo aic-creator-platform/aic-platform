@@ -1,28 +1,32 @@
 # Deploying the AIC Creator Platform
 
 The app is one Next.js project: public pages, dashboards and the backend (server actions, /api routes, the job
-runner). Staging runs on Netlify with Supabase now; live moves to Cloudflare Workers. Every account belongs to AIC.
+runner). It runs on Cloudflare Workers with Supabase (Postgres). Every account belongs to AIC.
+
+Only the live Worker may run against the live database. Any other copy of the app given the live `DATABASE_URL`
+(an old staging site, a local server) runs its scheduler's jobs (Amazon syncs, statements, emails) with its own
+code, and those jobs never reach the live Worker. A staging site needs its own database.
 
 ## 1. Settings (environment variables)
 
 Set these in the host's environment settings, never in a file in the repo. `lib/server/env.ts` checks them at
 start-up and stops with a message naming anything missing or wrong.
 
-| Name                                                        | Where      | What                                                                                                                   |
-| ----------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `APP_URL`                                                   | all        | The app's address, no trailing slash: `https://app.aicattribution.com` (staging: `https://staging.aicattribution.com`) |
-| `DATABASE_URL`                                              | all        | Supabase **transaction pooler** URL (port 6543) for the app                                                            |
-| `DIRECT_DATABASE_URL`                                       | all        | Supabase **direct** URL (port 5432), for migrations                                                                    |
-| `BETTER_AUTH_SECRET`                                        | all        | 32+ random characters; signs sessions                                                                                  |
-| `ENCRYPTION_KEY`                                            | all        | 32 random bytes, base64; encrypts Amazon tokens, webhook URLs and other secrets in the database                        |
-| `ENCRYPTION_KEY_PREVIOUS`                                   | rotation   | The key before a rotation, so older values stay readable until re-sealed                                               |
-| `CRON_SECRET`                                               | all        | The scheduler's bearer token for `/api/cron/jobs`                                                                      |
-| `CLIENT_IP_HEADER`                                          | production | `x-nf-client-connection-ip` (Netlify) or `cf-connecting-ip` (Cloudflare). Never `x-forwarded-for`                      |
-| `EMAIL_TRANSPORT`                                           | production | `resend`                                                                                                               |
-| `RESEND_API_KEY`, `EMAIL_FROM`                              | production | Resend key; sender such as `AIC Creator Platform <no-reply@aicattribution.com>`                                        |
-| `AMAZON_MODE`                                               | production | `live`. Staging may use `mock` with `AMAZON_ALLOW_MOCK=true`                                                           |
-| `AMAZON_CLIENT_ID`, `AMAZON_CLIENT_SECRET`                  | live       | The "AIC Attribution" Login with Amazon security profile                                                               |
-| `GOOGLE_CLIENT_ID`/`_SECRET`, `DISCORD_CLIENT_ID`/`_SECRET` | optional   | Turn on "Continue with Google/Discord" for existing accounts                                                           |
+| Name                                                        | Where      | What                                                                                            |
+| ----------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------- |
+| `APP_URL`                                                   | all        | The app's address, no trailing slash: `https://app.aicattribution.com`                          |
+| `DATABASE_URL`                                              | all        | Supabase **transaction pooler** URL (port 6543) for the app                                     |
+| `DIRECT_DATABASE_URL`                                       | all        | Supabase **direct** URL (port 5432), for migrations                                             |
+| `BETTER_AUTH_SECRET`                                        | all        | 32+ random characters; signs sessions                                                           |
+| `ENCRYPTION_KEY`                                            | all        | 32 random bytes, base64; encrypts Amazon tokens, webhook URLs and other secrets in the database |
+| `ENCRYPTION_KEY_PREVIOUS`                                   | rotation   | The key before a rotation, so older values stay readable until re-sealed                        |
+| `CRON_SECRET`                                               | all        | The scheduler's bearer token for `/api/cron/jobs`                                               |
+| `CLIENT_IP_HEADER`                                          | production | `cf-connecting-ip` (Cloudflare). Never `x-forwarded-for`                                        |
+| `EMAIL_TRANSPORT`                                           | production | `resend`                                                                                        |
+| `RESEND_API_KEY`, `EMAIL_FROM`                              | production | Resend key; sender such as `AIC Creator Platform <no-reply@aicattribution.com>`                 |
+| `AMAZON_MODE`                                               | production | `live` (`mock` with `AMAZON_ALLOW_MOCK=true` only on a copy with its own database)              |
+| `AMAZON_CLIENT_ID`, `AMAZON_CLIENT_SECRET`                  | live       | The "AIC Attribution" Login with Amazon security profile                                        |
+| `GOOGLE_CLIENT_ID`/`_SECRET`, `DISCORD_CLIENT_ID`/`_SECRET` | optional   | Turn on "Continue with Google/Discord" for existing accounts                                    |
 
 Generate secrets: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` (use `base64`
 instead of `base64url` for `ENCRYPTION_KEY`).
@@ -47,16 +51,7 @@ instead of `base64url` for `ENCRYPTION_KEY`).
    invite from a local admin, or insert one by hand and send them a password reset.
 5. Backups: Supabase Pro takes daily backups; turn on point-in-time recovery once live data flows.
 
-## 3. Staging on Netlify
-
-1. Site in AIC's Netlify team, base directory `platform`, build `npm run build`, Next.js runtime (netlify.toml).
-2. Environment variables from section 1, with `APP_URL=https://staging.aicattribution.com`,
-   `CLIENT_IP_HEADER=x-nf-client-connection-ip`, `AMAZON_MODE=mock` and `AMAZON_ALLOW_MOCK=true` until Amazon
-   approves the API.
-3. The scheduled function `netlify/functions/cron.mts` calls `/api/cron/jobs` every 5 minutes.
-4. DNS: `staging.aicattribution.com` CNAME to the Netlify site (Cloudflare DNS, proxy off for Netlify).
-
-## 4. Live on Cloudflare Workers
+## 3. Live on Cloudflare Workers
 
 1. Build with the OpenNext adapter for Cloudflare (`@opennextjs/cloudflare`), `nodejs_compat` on.
 2. Database through Hyperdrive pointing at Supabase's direct connection. The database client must be created per
@@ -68,15 +63,15 @@ instead of `base64url` for `ENCRYPTION_KEY`).
 5. `CLIENT_IP_HEADER=cf-connecting-ip`, `AMAZON_MODE=live`.
 6. Add a script-src content security policy with the head script's hash at this point (next.config.ts).
 
-## 5. Outside accounts and URLs
+## 4. Outside accounts and URLs
 
-- Amazon security profile: Allowed Origins `https://app.aicattribution.com`, `https://staging.aicattribution.com`;
-  Allowed Return URLs `<APP_URL>/api/amazon/callback`.
+- Amazon security profile: Allowed Origins `https://app.aicattribution.com` (the old staging origin,
+  `https://staging.aicattribution.com`, can go); Allowed Return URLs `<APP_URL>/api/amazon/callback`.
 - Resend: verify `aicattribution.com` (SPF, DKIM and DMARC records in Cloudflare DNS).
 - Google and Discord sign-in: callbacks `<APP_URL>/api/auth/callback/google` and `/discord`.
 - Discord notifications: the admin pastes the channel webhook URL in Settings > Discord.
 
-## 6. After each deploy
+## 5. After each deploy
 
 - `npm run db:migrate` against the direct URL before or with the release.
 - Check `/api/cron/jobs` returns 404 without the secret, and the scheduler log shows 204s.

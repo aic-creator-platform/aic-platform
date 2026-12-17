@@ -22,7 +22,7 @@ const schema = z
     /** sent as `Authorization: Bearer ...` by the scheduler that calls /api/cron/* */
     CRON_SECRET: z.string().min(24),
     /** the header the host sets to the visitor's real IP and overwrites whatever the visitor sent (Cloudflare:
-        cf-connecting-ip; Netlify: x-nf-client-connection-ip). Required in production: rate limits and the audit
+        cf-connecting-ip). Required in production: rate limits and the audit
         log trust it. Locally there's no proxy, so it's left unset and every request counts as one visitor. */
     CLIENT_IP_HEADER: z.string().toLowerCase().optional(),
     EMAIL_TRANSPORT: z.enum(['log', 'resend']).default('log'),

@@ -1,5 +1,5 @@
 /* AIC Creator Platform: the app's database handle.
-   - On Node (local, Netlify staging): one pool per server process, kept across hot reloads in development so they
+   - On Node (local): one pool per server process, kept across hot reloads in development so they
      don't leak connections.
    - On Cloudflare Workers (live): one small client per request. A Worker can't reuse a connection opened by another
      request, so the client is keyed to the request's own context and goes away with it. It connects through

@@ -62,7 +62,7 @@ type Claimed = { id: number; kind: string; payload: Record<string, unknown>; att
 
 /** Run due jobs, oldest first. They are claimed one at a time, so a run with a time budget stops claiming once the
     budget is spent and leaves the rest queued for the next run, instead of holding them locked while the host cuts
-    the request off (a Netlify function has seconds, not minutes). */
+    the request off (the scheduler's call has seconds, not minutes). */
 export async function runDueJobs({
   limit = 25,
   kinds,

@@ -1,7 +1,6 @@
 /* AIC Creator Platform: the Worker on Cloudflare. Every request goes to the app OpenNext builds into .open-next/.
    The Cron Trigger (every 5 minutes, wrangler.jsonc) runs the background jobs by calling the app's own
-   /api/cron/jobs inside this Worker, with the scheduler's secret, the same call Netlify's scheduled function makes
-   on staging. */
+   /api/cron/jobs inside this Worker, with the scheduler's secret. */
 // @ts-expect-error: written by `opennextjs-cloudflare build`
 import app from './.open-next/worker.js';
 

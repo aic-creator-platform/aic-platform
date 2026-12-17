@@ -1,6 +1,6 @@
-/* AIC Creator Platform: the scheduler's door. Called every 5 minutes (live: the Cloudflare Cron Trigger in worker.ts;
-   staging: Netlify's scheduled function) with `Authorization: Bearer <CRON_SECRET>`; runs the background jobs that
-   are due. Anything else gets a plain 404, so the route doesn't advertise itself. */
+/* AIC Creator Platform: the scheduler's door. Called every 5 minutes by the Cloudflare Cron Trigger in worker.ts with
+   `Authorization: Bearer <CRON_SECRET>`; runs the background jobs that are due. Only the live Worker may call it
+   against the live database: any other runner would take live jobs and run them with its own (older) code. Anything else gets a plain 404, so the route doesn't advertise itself. */
 import { env } from '@/lib/server/env';
 import { safeEqual } from '@/lib/server/crypto';
 import { scheduleAmazon } from '@/lib/server/amazon/jobs';

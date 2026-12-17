@@ -65,7 +65,6 @@ platform/
     media/Img.tsx          picture and srcset markup from the image manifest
   app/api/                 auth, amazon (connect, callback), cron/jobs (the job runner), v1 (the brand API)
   db/                      schema/ (Drizzle tables), migrations/ (SQL, with the money and audit triggers), seed/
-  netlify/functions/       cron.mts: calls /api/cron/jobs every 5 minutes on Netlify
   emails/                  WeeklyReport, MonthlyReport (shown in the Send a test dialog)
   lib/
     types.ts               one type per entity, plus the display shapes the screens render
