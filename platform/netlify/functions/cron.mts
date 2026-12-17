@@ -1,5 +1,5 @@
 /* AIC Creator Platform: the scheduler on Netlify (staging). Every 5 minutes it calls the app's job runner, which runs
-   due background jobs and queues the daily Amazon sync, statement recomputes and report emails. On Cloudflare
+   due background jobs and queues the Amazon sync, statement recomputes and report emails. On Cloudflare
    Workers (live) a Cron Trigger makes the same call. Needs APP_URL and CRON_SECRET in the site's environment. */
 export default async function handler(): Promise<Response> {
   const base = process.env.APP_URL;

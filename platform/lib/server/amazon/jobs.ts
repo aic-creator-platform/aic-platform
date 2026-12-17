@@ -5,8 +5,10 @@
    - 'amazon.links' { campaignId, creatorId }: make a creator's missing links (links.ts).
    - 'amazon.links-brand' { brandId }: make every waiting link for a brand (after it connects).
 
-   scheduleAmazon(now) runs every few minutes from the scheduler: from 06:00 UTC it queues one sync and one link
-   sweep per connected brand per day (the dedupe key holds the date, so repeat calls add nothing).
+   scheduleAmazon(now) runs every few minutes from the scheduler: it queues one sync per connected brand in each
+   4-hour slot of the UTC day (00:00, 04:00, … 20:00) and one link sweep per brand per day (the dedupe keys hold the
+   slot or the date, so repeat calls add nothing). Amazon publishes a day's clicks some hours after that day ends in
+   the profile's timezone, so a sync every 4 hours picks them up the same day instead of a day later.
    queueManualSync() is the "Retry now" path: its dedupe key holds a 10-minute bucket, so repeated clicks queue one
    sync, not a hundred. */
 import 'server-only';
@@ -20,8 +22,8 @@ import { ensureBrandLinks, ensureLinks } from './links';
 import { syncBrand } from './sync';
 
 export const SYNC_ATTEMPTS = 4;
-/** the hour (UTC) the daily sync starts */
-export const DAILY_SYNC_HOUR_UTC = 6;
+/** the scheduled sync runs once per brand in each slot of this many hours, counted from 00:00 UTC */
+export const SYNC_EVERY_HOURS = 4;
 const MANUAL_BUCKET_MS = 10 * 60_000;
 
 const brandPayload = z.object({ brandId: z.uuid(), trigger: z.enum(['daily', 'manual', 'connect']).optional() });
@@ -59,11 +61,14 @@ export const AMAZON_JOBS: Record<string, JobHandler> = {
 };
 
 const dayOf = (d: Date) => d.toISOString().slice(0, 10);
+/** the sync slot `d` falls in, as its UTC date and start hour: "2031-03-01T08" */
+const slotOf = (d: Date) =>
+  dayOf(d) + 'T' + String(Math.floor(d.getUTCHours() / SYNC_EVERY_HOURS) * SYNC_EVERY_HOURS).padStart(2, '0');
 
 /** queue whatever Amazon work is due at `now` (called every few minutes by the scheduler; must be idempotent) */
 export async function scheduleAmazon(now: Date): Promise<void> {
-  if (now.getUTCHours() < DAILY_SYNC_HOUR_UTC) return;
   const day = dayOf(now);
+  const slot = slotOf(now);
   const due = await db()
     .select({ brandId: amazonConnections.brandId })
     .from(amazonConnections)
@@ -81,7 +86,7 @@ export async function scheduleAmazon(now: Date): Promise<void> {
     {
       kind: 'amazon.sync',
       payload: { brandId, trigger: 'daily' },
-      dedupeKey: `amazon.sync:${brandId}:${day}`,
+      dedupeKey: `amazon.sync:${brandId}:${slot}`,
       maxAttempts: SYNC_ATTEMPTS,
       runAt: now,
     },

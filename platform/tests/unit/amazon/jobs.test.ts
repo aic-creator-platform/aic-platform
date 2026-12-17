@@ -1,5 +1,6 @@
-/* The Amazon schedule and job handlers (lib/server/amazon/jobs.ts): one daily sync per connected brand from 06:00
-   UTC however often the scheduler calls, none for brands that can't sync, and the handlers run against the mock. */
+/* The Amazon schedule and job handlers (lib/server/amazon/jobs.ts): one sync per connected brand in each 4-hour UTC
+   slot and one link sweep per day, however often the scheduler calls, none for brands that can't sync, and the
+   handlers run against the mock. */
 import { eq, inArray, like } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
@@ -34,18 +35,22 @@ describe.skipIf(!hasDb)('amazon jobs', () => {
       .from(s.jobs)
       .where(like(s.jobs.dedupeKey, 'amazon.sync:%:2031-03-0%'));
 
-  it('queues nothing before 06:00 UTC', async () => {
-    await scheduleAmazon(new Date('2031-03-01T05:59:00Z'));
-    expect(await syncJobs()).toHaveLength(0);
+  const mine = async () =>
+    (await syncJobs()).filter((j) => Object.values(ids).some((id) => j.key!.includes(id))).map((j) => j.key!);
+
+  it('queues one sync per connected brand in each 4-hour slot, however often it runs', async () => {
+    for (const t of ['00:00', '00:05', '03:59', '04:00', '07:59', '13:30', '20:00', '23:59']) {
+      await scheduleAmazon(new Date(`2031-03-01T${t}:00Z`));
+    }
+    const slots = ['T00', 'T04', 'T12', 'T20'];
+    expect((await mine()).sort()).toEqual(
+      slots.flatMap((h) => [ids.connected, ids.failed].map((id) => `amazon.sync:${id}:2031-03-01${h}`)).sort(),
+    );
+    expect((await syncJobs()).filter((j) => j.key!.includes(ids.connected)).every((j) => j.max === 4)).toBe(true);
   });
 
-  it('queues one sync and one link sweep per connected brand per day, however often it runs', async () => {
-    for (const t of ['06:00', '06:05', '13:30', '23:59']) await scheduleAmazon(new Date(`2031-03-01T${t}:00Z`));
-    const mine = (await syncJobs()).filter((j) => Object.values(ids).some((id) => j.key!.includes(id)));
-    expect(mine.map((j) => j.key).sort()).toEqual(
-      [`amazon.sync:${ids.connected}:2031-03-01`, `amazon.sync:${ids.failed}:2031-03-01`].sort(),
-    );
-    expect(mine.every((j) => j.max === 4)).toBe(true);
+  it('queues one link sweep per connected brand per day', async () => {
+    // the scheduler calls above ran eight times on 2031-03-01
     const sweeps = await db
       .select({ key: s.jobs.dedupeKey })
       .from(s.jobs)
@@ -57,8 +62,13 @@ describe.skipIf(!hasDb)('amazon jobs', () => {
       );
     expect(sweeps.map((j) => j.key)).toEqual([`amazon.links-brand:${ids.connected}:2031-03-01`]);
     // the next day queues the next day's
-    await scheduleAmazon(new Date('2031-03-02T06:00:00Z'));
-    expect((await syncJobs()).filter((j) => j.key === `amazon.sync:${ids.connected}:2031-03-02`)).toHaveLength(1);
+    await scheduleAmazon(new Date('2031-03-02T00:00:00Z'));
+    expect((await mine()).filter((k) => k === `amazon.sync:${ids.connected}:2031-03-02T00`)).toHaveLength(1);
+    const next = await db
+      .select({ key: s.jobs.dedupeKey })
+      .from(s.jobs)
+      .where(eq(s.jobs.dedupeKey, `amazon.links-brand:${ids.connected}:2031-03-02`));
+    expect(next).toHaveLength(1);
   });
 
   it('runs the sync handler against the mock', async () => {

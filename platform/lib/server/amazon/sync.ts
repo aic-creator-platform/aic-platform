@@ -1,4 +1,4 @@
-/* AIC Creator Platform: the daily Amazon sync for one brand.
+/* AIC Creator Platform: the Amazon sync for one brand (scheduled every 4 hours, see jobs.ts, or run on demand).
 
    Amazon revises Attribution figures at 1, 7 and 28 days, so each run asks for the last 30 days (in the profile's
    timezone, up to today) and replaces that window with Amazon's latest view:
