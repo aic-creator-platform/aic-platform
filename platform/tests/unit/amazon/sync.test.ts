@@ -10,6 +10,7 @@ import {
   addDays,
   collectPerformanceReport,
   type AmazonClient,
+  type GroupRow,
 } from '@/lib/server/amazon/client';
 import { isQuietTag, mockAdvertiserId, mockClient } from '@/lib/server/amazon/mock';
 import { syncBrand, syncWindow, tagKey, todayIn } from '@/lib/server/amazon/sync';
@@ -195,6 +196,75 @@ describe.skipIf(!hasDb)('amazon sync (mock Amazon)', () => {
     expect(
       rows.filter((r) => r.source === 'api').every((r) => r.tagKey === 'aic-mock-outside/brand-newsletter/email'),
     ).toBe(true);
+  });
+
+  async function unsplit() {
+    return db
+      .select()
+      .from(s.unsplitDailyMetrics)
+      .where(eq(s.unsplitDailyMetrics.brandId, brandId))
+      .orderBy(s.unsplitDailyMetrics.day);
+  }
+
+  it('adds what Amazon counts only in the campaign total, so links plus unsplit rows match it', async () => {
+    const seen: GroupRow[] = [];
+    const levels: string[] = [];
+    const spy: AmazonClient = {
+      ...mockClient(),
+      streamGroupReport: (call, range, filter, level, onRows) => {
+        levels.push(level);
+        return mockClient().streamGroupReport(call, range, filter, level, (rows) => {
+          seen.push(...rows);
+          onRows(rows);
+        });
+      },
+    };
+    const r = await syncBrand(brandId, { client: spy });
+    expect(r.status).toBe('ok');
+    expect(levels).toEqual(['CAMPAIGN', 'ADGROUP']);
+    const amazonClicks = seen
+      .filter((x) => x.level === 'CAMPAIGN' && x.campaignId === AA && x.date >= window.startDate)
+      .reduce((a, x) => a + x.clicks, 0);
+    const linkClicks = (await figures())
+      .filter((x) => (x.linkId === loudLink || x.linkId === quietLink) && x.day >= window.startDate)
+      .reduce((a, x) => a + x.clicks, 0);
+    const rows = await unsplit();
+    expect(r.unsplit).toBe(rows.length);
+    // the quiet creator's link is hidden, and so is their ad group (one link, under 10 clicks): the campaign's
+    // total is the only place its clicks show
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((x) => x.creatorId === null && x.day >= window.startDate)).toBe(true);
+    const extra = rows.reduce((a, x) => a + x.clicks, 0);
+    expect(extra).toBeGreaterThan(0);
+    expect(linkClicks + extra).toBe(amazonClicks);
+  });
+
+  it('clears the unsplit rows when Amazon refuses the grouped report, and still syncs the links', async () => {
+    const refused: AmazonClient = {
+      ...mockClient(),
+      streamGroupReport: async () => {
+        throw new AmazonRequestError('the performance report', 400, 'groupBy not supported');
+      },
+    };
+    const r = await syncBrand(brandId, { client: refused });
+    expect(r).toMatchObject({ status: 'ok', unsplit: 0 });
+    expect(await unsplit()).toEqual([]);
+    expect((await figures()).some((x) => x.linkId === loudLink && x.clicks > 0)).toBe(true);
+    // the next good run puts them back
+    expect((await syncBrand(brandId, { client: mockClient() })).unsplit).toBeGreaterThan(0);
+  });
+
+  it('fails the sync (to be retried) when the grouped report hits a temporary error', async () => {
+    const before = (await unsplit()).map(({ syncedAt: _s, id: _i, ...rest }) => rest);
+    const flaky: AmazonClient = {
+      ...mockClient(),
+      streamGroupReport: async () => {
+        throw new AmazonServerError('the performance report', 503);
+      },
+    };
+    const r = await syncBrand(brandId, { client: flaky, finalAttempt: false });
+    expect(r).toMatchObject({ status: 'failed', retry: true });
+    expect((await unsplit()).map(({ syncedAt: _s, id: _i, ...rest }) => rest)).toEqual(before);
   });
 
   it('skips a brand with no profile chosen, without a run', async () => {

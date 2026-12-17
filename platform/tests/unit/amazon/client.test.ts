@@ -14,9 +14,12 @@ import {
   AmazonTimeoutError,
   collectPerformanceReport,
   liveClient,
+  normalizeGroupEntry,
   normalizeReportEntry,
+  REPORT_METRICS,
   toCents,
   type ProfileCall,
+  type GroupRow,
 } from '@/lib/server/amazon/client';
 
 interface Call {
@@ -289,6 +292,42 @@ describe('Amazon Ads API', () => {
     expect(first.metrics.split(',')).toContain('attributedTotalPurchases14d');
     expect(calls[0].url).toBe('https://advertising-api.amazon.com/attribution/report');
     expect(calls[0].headers.get('content-type')).toBe('application/json');
+  });
+
+  it('asks for the campaign and ad group totals with the same metrics, and reads ids or names', async () => {
+    const { client, calls } = harness(() =>
+      json({
+        reports: [
+          { date: '20261201', campaignId: 'c1', adGroupId: 'g1', 'Click-throughs': 7, attributedTotalSales14d: 0 },
+          { date: '20261202', campaignName: 'c1', adGroupName: 'g1', 'Click-throughs': '3' },
+          // can't be placed at the ADGROUP level: no ad group
+          { date: '20261202', campaignId: 'c1', 'Click-throughs': 5 },
+        ],
+      }),
+    );
+    const rows: GroupRow[] = [];
+    const total = await client.streamGroupReport(
+      CALL,
+      { startDate: '2026-12-01', endDate: '2026-12-02' },
+      { advertiserIds: ['a1'] },
+      'ADGROUP',
+      (r) => rows.push(...r),
+    );
+    expect(total).toBe(2);
+    expect(rows.map((r) => [r.level, r.date, r.campaignId, r.adGroupId, r.clicks])).toEqual([
+      ['ADGROUP', '2026-12-01', 'c1', 'g1', 7],
+      ['ADGROUP', '2026-12-02', 'c1', 'g1', 3],
+    ]);
+    const body = JSON.parse(calls[0].body);
+    expect(body).toMatchObject({ reportType: 'PERFORMANCE', groupBy: 'ADGROUP', advertiserIds: 'a1' });
+    expect(body.metrics).toBe(REPORT_METRICS.join(','));
+
+    expect(normalizeGroupEntry({ date: '20261201', campaignId: 'c1', adGroupId: 'g1' }, 'CAMPAIGN')).toMatchObject({
+      level: 'CAMPAIGN',
+      campaignId: 'c1',
+      adGroupId: null,
+    });
+    expect(normalizeGroupEntry({ date: '20261201' }, 'CAMPAIGN')).toBeNull();
   });
 
   it('asks one day at a time when Amazon sums the range (rows without dates)', async () => {

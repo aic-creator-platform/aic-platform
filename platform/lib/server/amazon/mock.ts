@@ -26,10 +26,13 @@ import {
   addDays,
   amazonDay,
   eligibleProfiles,
+  normalizeGroupEntry,
   normalizeReportEntry,
+  REPORT_METRICS,
   templateTagsOf,
   type AmazonCall,
   type AmazonClient,
+  type GroupRow,
   type Placement,
   type Region,
   type ReportRow,
@@ -164,11 +167,13 @@ function entriesFor(
     steady?: boolean;
   },
   range: { startDate: string; endDate: string },
+  /** false: the real figures, before Amazon's per-tag masking (what the campaign and ad group totals count) */
+  mask = true,
 ): Record<string, unknown>[] {
   const key = `${tag.campaignId}/${tag.adGroupId}/${tag.creativeId}`;
   const today = range.endDate;
   const steady = tag.steady ?? false;
-  const masked = lifetimeClicks(key, tag.created, today, steady) < 10;
+  const masked = mask && lifetimeClicks(key, tag.created, today, steady) < 10;
   const priceCents = 1800 + (fnv('price:' + tag.campaignId) % 3200);
   const out: Record<string, unknown>[] = [];
   for (let d = range.startDate; d <= range.endDate; d = addDays(d, 1)) {
@@ -203,6 +208,43 @@ function entriesFor(
     });
   }
   return out;
+}
+
+/** the tags the mock reports for a brand: its API links, plus one tag the brand made outside AIC (Amazon reports it,
+    and no link here matches it). The brand's links are all tagged under the chosen advertiser; an unknown advertiser
+    is refused. */
+async function mockTags(
+  call: AmazonCall & { profileId: string },
+  range: { startDate: string; endDate: string },
+  filter: { advertiserIds?: string[] } | undefined,
+) {
+  await pickAdvertisers(call, filter?.advertiserIds, 'the performance report');
+  const links = await db()
+    .select({
+      aaCampaignId: trackingLinks.aaCampaignId,
+      aaAdgroupId: trackingLinks.aaAdgroupId,
+      aaCreativeId: trackingLinks.aaCreativeId,
+      publisherId: trackingLinks.publisherId,
+      createdAt: trackingLinks.createdAt,
+    })
+    .from(trackingLinks)
+    .where(and(eq(trackingLinks.brandId, call.brandId), eq(trackingLinks.source, 'api')));
+  const tags: Parameters<typeof entriesFor>[0][] = links.map((l) => ({
+    campaignId: l.aaCampaignId,
+    adGroupId: l.aaAdgroupId,
+    creativeId: l.aaCreativeId,
+    created: l.createdAt.toISOString().slice(0, 10),
+    publisher: MOCK_PUBLISHERS.find((p) => p.id === l.publisherId)?.name ?? 'Other',
+  }));
+  tags.push({
+    campaignId: 'aic-mock-outside',
+    adGroupId: 'brand-newsletter',
+    creativeId: 'email',
+    created: addDays(range.endDate, -60),
+    publisher: 'Other',
+    steady: true,
+  });
+  return tags;
 }
 
 function requireToken(call: AmazonCall, what: string) {
@@ -284,49 +326,49 @@ const mock: AmazonClient = {
 
   async streamPerformanceReport(call, range, filter, onRows) {
     requireToken(call, 'the performance report');
-    // the brand's links are all tagged under the chosen advertiser; an unknown advertiser is refused
-    await pickAdvertisers(call, filter?.advertiserIds, 'the performance report');
-    const links = await db()
-      .select({
-        aaCampaignId: trackingLinks.aaCampaignId,
-        aaAdgroupId: trackingLinks.aaAdgroupId,
-        aaCreativeId: trackingLinks.aaCreativeId,
-        publisherId: trackingLinks.publisherId,
-        createdAt: trackingLinks.createdAt,
-      })
-      .from(trackingLinks)
-      .where(and(eq(trackingLinks.brandId, call.brandId), eq(trackingLinks.source, 'api')));
-    const entries: Record<string, unknown>[] = [];
-    for (const l of links) {
-      entries.push(
-        ...entriesFor(
-          {
-            campaignId: l.aaCampaignId,
-            adGroupId: l.aaAdgroupId,
-            creativeId: l.aaCreativeId,
-            created: l.createdAt.toISOString().slice(0, 10),
-            publisher: MOCK_PUBLISHERS.find((p) => p.id === l.publisherId)?.name ?? 'Other',
-          },
-          range,
-        ),
-      );
-    }
-    // a tag the brand made outside AIC: Amazon reports it, and no link here matches it
-    entries.push(
-      ...entriesFor(
-        {
-          campaignId: 'aic-mock-outside',
-          adGroupId: 'brand-newsletter',
-          creativeId: 'email',
-          created: addDays(range.endDate, -60),
-          publisher: 'Other',
-          steady: true,
-        },
-        range,
-      ),
-    );
+    const tags = await mockTags(call, range, filter);
+    const entries = tags.flatMap((t) => entriesFor(t, range));
     const rows = entries.map((e) => normalizeReportEntry(e)).filter((r): r is ReportRow => !!r);
     // handed over in Amazon's page size, as the live client does
+    for (let i = 0; i < rows.length; i += 5000) onRows(rows.slice(i, i + 5000));
+    return rows.length;
+  },
+
+  async streamGroupReport(call, range, filter, level, onRows) {
+    requireToken(call, 'the performance report');
+    const tags = await mockTags(call, range, filter);
+    // every tag's real figures summed per group and day; a group under 10 lifetime clicks is masked, as Amazon does
+    const groupOf = (t: { campaignId: string; adGroupId: string }) =>
+      level === 'CAMPAIGN' ? t.campaignId : t.campaignId + '/' + t.adGroupId;
+    const lifetime = new Map<string, number>();
+    for (const t of tags) {
+      const key = `${t.campaignId}/${t.adGroupId}/${t.creativeId}`;
+      const g = groupOf(t);
+      lifetime.set(g, (lifetime.get(g) ?? 0) + lifetimeClicks(key, t.created, range.endDate, t.steady ?? false));
+    }
+    const sums = new Map<string, Record<string, unknown>>();
+    for (const t of tags) {
+      const g = groupOf(t);
+      for (const e of entriesFor(t, range, false)) {
+        const k = g + '|' + String(e.date);
+        const cur = sums.get(k);
+        if (!cur) {
+          const rest = { ...e };
+          delete rest.creativeId;
+          delete rest.publisher;
+          if (level === 'CAMPAIGN') delete rest.adGroupId;
+          sums.set(k, rest);
+          continue;
+        }
+        for (const m of REPORT_METRICS) cur[m] = Number(cur[m] ?? 0) + Number(e[m] ?? 0);
+      }
+    }
+    const rows: GroupRow[] = [];
+    for (const [k, e] of sums) {
+      if ((lifetime.get(k.slice(0, k.lastIndexOf('|'))) ?? 0) < 10) for (const m of REPORT_METRICS) e[m] = 0;
+      const row = normalizeGroupEntry(e, level);
+      if (row) rows.push(row);
+    }
     for (let i = 0; i < rows.length; i += 5000) onRows(rows.slice(i, i + 5000));
     return rows.length;
   },

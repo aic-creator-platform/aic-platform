@@ -175,11 +175,11 @@ async function salesFor(
 ): Promise<{ creator_id: string; brand_id: string; day: string; cents: string | number }[]> {
   if (!creatorIds.length) return [];
   return (await db().execute(sql`
-    select l.creator_id, l.brand_id, d.day::text as day, sum(d.sales_cents)::bigint as cents
-    from link_daily_metrics d join tracking_links l on l.id = d.link_id
-    where l.creator_id = any(${uuidArray(creatorIds)})
+    select d.creator_id, d.brand_id, d.day::text as day, sum(d.sales_cents)::bigint as cents
+    from all_daily_metrics d
+    where d.creator_id = any(${uuidArray(creatorIds)})
       and d.day between ${start}::date and ${end}::date
-    group by l.creator_id, l.brand_id, d.day`)) as unknown as {
+    group by d.creator_id, d.brand_id, d.day`)) as unknown as {
     creator_id: string;
     brand_id: string;
     day: string;

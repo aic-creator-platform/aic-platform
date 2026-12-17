@@ -10,6 +10,7 @@ import {
   integer,
   pgEnum,
   pgTable,
+  pgView,
   primaryKey,
   text,
   timestamp,
@@ -338,6 +339,75 @@ export const unmatchedDailyMetrics = pgTable(
   },
   (t) => [primaryKey({ columns: [t.brandId, t.day, t.tagKey, t.source] })],
 );
+
+/** What Amazon reports for an AIC campaign or creator but not for any one of its links. Amazon hides every figure
+    of a link under 10 lifetime clicks, yet still counts those clicks (and anything they led to) in the campaign's
+    and the creator's (ad group's) totals. Each sync rewrites its window: per day, the creator's ad-group total less
+    their links' figures (creator_id set), then the campaign's total less its links' and those creator rows
+    (creator_id null). Links plus these rows add up to Amazon's campaign total. */
+export const unsplitDailyMetrics = pgTable(
+  'unsplit_daily_metrics',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id')
+      .notNull()
+      .references(() => brands.id, { onDelete: 'cascade' }),
+    campaignId: uuid('campaign_id')
+      .notNull()
+      .references(() => campaigns.id, { onDelete: 'cascade' }),
+    /** null: Amazon reports it only for the campaign as a whole */
+    creatorId: uuid('creator_id').references(() => creators.id, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    clicks: integer('clicks').notNull().default(0),
+    detailPageViews: integer('detail_page_views').notNull().default(0),
+    addToCarts: integer('add_to_carts').notNull().default(0),
+    purchases: integer('purchases').notNull().default(0),
+    unitsSold: integer('units_sold').notNull().default(0),
+    salesCents: bigint('sales_cents', { mode: 'number' }).notNull().default(0),
+    totalDetailPageViews: integer('total_detail_page_views').notNull().default(0),
+    totalAddToCarts: integer('total_add_to_carts').notNull().default(0),
+    totalPurchases: integer('total_purchases').notNull().default(0),
+    totalUnitsSold: integer('total_units_sold').notNull().default(0),
+    totalSalesCents: bigint('total_sales_cents', { mode: 'number' }).notNull().default(0),
+    syncedAt: ts('synced_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('unsplit_daily_metrics_brand_day_idx').on(t.brandId, t.day),
+    index('unsplit_daily_metrics_creator_idx').on(t.creatorId, t.day),
+  ],
+);
+
+/** Every Amazon figure by brand, campaign, creator and day: the links' rows (placement and link_id set) and the
+    unsplit rows (placement and link_id null; creator_id null for a campaign-only row). Totals by brand, campaign,
+    creator or day read this so they match Amazon's own; anything per link or placement reads link_daily_metrics. */
+export const allDailyMetrics = pgView('all_daily_metrics', {
+  brandId: uuid('brand_id').notNull(),
+  campaignId: uuid('campaign_id').notNull(),
+  creatorId: uuid('creator_id'),
+  placement: placementEnum('placement'),
+  linkId: uuid('link_id'),
+  day: date('day').notNull(),
+  clicks: integer('clicks').notNull(),
+  detailPageViews: integer('detail_page_views').notNull(),
+  addToCarts: integer('add_to_carts').notNull(),
+  purchases: integer('purchases').notNull(),
+  unitsSold: integer('units_sold').notNull(),
+  salesCents: bigint('sales_cents', { mode: 'number' }).notNull(),
+  totalDetailPageViews: integer('total_detail_page_views').notNull(),
+  totalAddToCarts: integer('total_add_to_carts').notNull(),
+  totalPurchases: integer('total_purchases').notNull(),
+  totalUnitsSold: integer('total_units_sold').notNull(),
+  totalSalesCents: bigint('total_sales_cents', { mode: 'number' }).notNull(),
+}).as(sql`
+  select l.brand_id, l.campaign_id, l.creator_id, l.placement, m.link_id, m.day, m.clicks, m.detail_page_views,
+    m.add_to_carts, m.purchases, m.units_sold, m.sales_cents, m.total_detail_page_views, m.total_add_to_carts,
+    m.total_purchases, m.total_units_sold, m.total_sales_cents
+  from link_daily_metrics m join tracking_links l on l.id = m.link_id
+  union all
+  select u.brand_id, u.campaign_id, u.creator_id, null::placement, null::uuid, u.day, u.clicks, u.detail_page_views,
+    u.add_to_carts, u.purchases, u.units_sold, u.sales_cents, u.total_detail_page_views, u.total_add_to_carts,
+    u.total_purchases, u.total_units_sold, u.total_sales_cents
+  from unsplit_daily_metrics u`);
 
 /* ==== The front door: applications, access requests, invites ==== */
 

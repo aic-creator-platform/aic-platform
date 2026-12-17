@@ -88,8 +88,7 @@ export async function getAdminChrome(): Promise<AdminChromeData> {
     db().execute(sql`
       select cr.name, cr.slug, cr.handle, coalesce(sum(m.clicks), 0)::int as clicks
       from creators cr
-      left join tracking_links l on l.creator_id = cr.id
-      left join link_daily_metrics m on m.link_id = l.id and m.day > current_date - 30
+      left join all_daily_metrics m on m.creator_id = cr.id and m.day > current_date - 30
       group by cr.id
       order by clicks desc, cr.name
       limit 3`),
@@ -215,10 +214,9 @@ export async function getBrandChrome(brandId: string): Promise<BrandChromeData> 
       order by c.starts_on desc, c.name`),
     db().execute(sql`
       select cr.name, cr.handle, coalesce(sum(m.sales_cents), 0)::bigint as sales
-      from tracking_links l
-      join creators cr on cr.id = l.creator_id
-      left join link_daily_metrics m on m.link_id = l.id and m.day > current_date - 30
-      where l.brand_id = ${id}::uuid
+      from creators cr
+      left join all_daily_metrics m on m.creator_id = cr.id and m.brand_id = ${id}::uuid and m.day > current_date - 30
+      where exists (select 1 from tracking_links l where l.creator_id = cr.id and l.brand_id = ${id}::uuid)
       group by cr.id
       order by sales desc, cr.name
       limit 3`),

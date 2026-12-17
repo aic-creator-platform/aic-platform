@@ -8,7 +8,11 @@
    - a row reading all zeros for a link with fewer than 10 lifetime clicks is flagged masked (Amazon hides tags
      under 10 clicks by reporting zeros);
    - rows in the window that Amazon no longer reports are removed (for API links; imported links keep their CSV
-     figures), so running the sync twice gives the same result.
+     figures), so running the sync twice gives the same result;
+   - the same report grouped by CAMPAIGN and by ADGROUP gives the AIC campaigns' and creators' totals, which count
+     the clicks (and sales) of links Amazon hides per link; what they hold beyond the links' figures goes to
+     unsplit_daily_metrics, so links plus unsplit rows add up to Amazon's own campaign total. If Amazon refuses the
+     grouped report, the window's unsplit rows are cleared (figures fall back to the links', never counted twice).
 
    The report is filtered to the brand's advertiser in the profile (amazon_connections.advertiser_id; filled in on
    the first run for a connection saved before it was stored, when the profile has one advertiser). A profile with
@@ -24,17 +28,28 @@ import type { Tx } from '@/db/client';
 import {
   amazonConnections,
   brands,
+  campaignCreators,
+  campaigns,
   linkDailyMetrics,
   syncRuns,
   trackingLinks,
   unmatchedDailyMetrics,
+  unsplitDailyMetrics,
 } from '@/db/schema';
 import { safeErrorMessage } from '../action';
 import { db } from '../db';
 import { queueStatementRecompute } from '../money/jobs';
 import { alertAmazonProblem } from './alerts';
 import { resolveAdvertiser } from './advertisers';
-import { addDays, AmazonError, AmazonNeedsAdvertiserError, type AmazonClient, type ReportRow } from './client';
+import {
+  addDays,
+  AmazonError,
+  AmazonNeedsAdvertiserError,
+  AmazonRequestError,
+  type AmazonClient,
+  type GroupRow,
+  type ReportRow,
+} from './client';
 import { withSession } from './tokens';
 
 export const SYNC_DAYS = 30;
@@ -57,6 +72,8 @@ export interface SyncResult {
   matched: number;
   unmatched: number;
   masked: number;
+  /** campaign and creator rows holding what Amazon reports beyond the links' figures */
+  unsplit: number;
   /** the caller (the job) should try again later */
   retry: boolean;
 }
@@ -110,6 +127,7 @@ interface WriteCounts {
   matched: number;
   unmatched: number;
   masked: number;
+  unsplit: number;
 }
 
 /** the brand's links by tag key, read before the report is fetched (a link made during the fetch is matched by the
@@ -136,6 +154,8 @@ export class ReportFold {
     { day: string; tag: string; clicks: number; purchases: number; salesCents: number }
   >();
   readonly windowClicks = new Map<string, number>();
+  /** each reported link's campaign and ad group (aa_campaignid, aa_adgroupid) */
+  readonly linkGroup = new Map<string, { campaign: string; adGroup: string }>();
   rowsIn = 0;
 
   constructor(
@@ -148,6 +168,7 @@ export class ReportFold {
     this.perLink.clear();
     this.perTag.clear();
     this.windowClicks.clear();
+    this.linkGroup.clear();
     this.rowsIn = 0;
   }
 
@@ -163,6 +184,7 @@ export class ReportFold {
         for (const m of METRICS) cur.m[m] = clampInt(cur.m[m] + r[m]);
         this.perLink.set(k, cur);
         this.windowClicks.set(linkId, (this.windowClicks.get(linkId) ?? 0) + r.clicks);
+        this.linkGroup.set(linkId, { campaign: r.campaignId, adGroup: r.adGroupId });
       } else {
         const k = tag + '|' + r.date;
         const cur = this.perTag.get(k) ?? {
@@ -181,12 +203,134 @@ export class ReportFold {
   }
 }
 
+/** the brand's AIC campaigns and enrolments by their Amazon ids: aa_campaignid to the campaign, and
+    "aa_campaignid/aa_adgroupid" to the campaign and creator */
+export interface BrandGroups {
+  campaigns: Map<string, string>;
+  adGroups: Map<string, { campaignId: string; creatorId: string }>;
+}
+
+export async function brandGroups(brandId: string): Promise<BrandGroups> {
+  const [camps, enrolments] = await Promise.all([
+    db().select({ id: campaigns.id, aa: campaigns.aaCampaignId }).from(campaigns).where(eq(campaigns.brandId, brandId)),
+    db()
+      .select({
+        campaignId: campaignCreators.campaignId,
+        creatorId: campaignCreators.creatorId,
+        aaCampaign: campaigns.aaCampaignId,
+        aaAdgroup: campaignCreators.aaAdgroupId,
+      })
+      .from(campaignCreators)
+      .innerJoin(campaigns, eq(campaigns.id, campaignCreators.campaignId))
+      .where(eq(campaigns.brandId, brandId)),
+  ]);
+  return {
+    campaigns: new Map(camps.map((c) => [c.aa, c.id])),
+    adGroups: new Map(
+      enrolments.map((e) => [e.aaCampaign + '/' + e.aaAdgroup, { campaignId: e.campaignId, creatorId: e.creatorId }]),
+    ),
+  };
+}
+
+/** The CAMPAIGN and ADGROUP reports folded in: only the brand's own AIC campaigns and creators, summed per day. */
+export class GroupFold {
+  readonly campaign = new Map<string, { aa: string; day: string; m: Metrics }>();
+  readonly adGroup = new Map<string, { aa: string; aaGroup: string; day: string; m: Metrics }>();
+  rowsIn = 0;
+  /** false when Amazon refused the grouped report: the unsplit rows are then cleared, not guessed */
+  ok = true;
+
+  constructor(
+    private readonly groups: BrandGroups,
+    private readonly window: { startDate: string; endDate: string },
+  ) {}
+
+  reset(): void {
+    this.campaign.clear();
+    this.adGroup.clear();
+    this.rowsIn = 0;
+    this.ok = true;
+  }
+
+  /** our aa_campaignid for a row: Amazon may send it as the id or as the name */
+  private campaignOf(r: GroupRow): string | null {
+    for (const v of [r.campaignId, r.campaignName]) if (v && this.groups.campaigns.has(v)) return v;
+    return null;
+  }
+
+  add(rows: GroupRow[]): void {
+    this.rowsIn += rows.length;
+    for (const r of rows) {
+      if (r.date < this.window.startDate || r.date > this.window.endDate) continue;
+      const aa = this.campaignOf(r);
+      if (!aa) continue;
+      if (r.level === 'CAMPAIGN') {
+        const k = aa + '|' + r.date;
+        const cur = this.campaign.get(k) ?? { aa, day: r.date, m: zeroMetrics() };
+        for (const m of METRICS) cur.m[m] = clampInt(cur.m[m] + r[m]);
+        this.campaign.set(k, cur);
+        continue;
+      }
+      const aaGroup = [r.adGroupId, r.adGroupName].find((v) => v && this.groups.adGroups.has(aa + '/' + v));
+      if (!aaGroup) continue;
+      const k = aa + '/' + aaGroup + '|' + r.date;
+      const cur = this.adGroup.get(k) ?? { aa, aaGroup, day: r.date, m: zeroMetrics() };
+      for (const m of METRICS) cur.m[m] = clampInt(cur.m[m] + r[m]);
+      this.adGroup.set(k, cur);
+    }
+  }
+}
+
+export interface UnsplitRow extends Metrics {
+  campaignId: string;
+  creatorId: string | null;
+  day: string;
+}
+
+/** Per day, what the creators' (ad groups') totals hold beyond their links' figures, then what the campaigns' totals
+    hold beyond their links' figures and those creator rows. Each metric on its own, never below zero. */
+export function unsplitRows(fold: ReportFold, groups: GroupFold, brand: BrandGroups): UnsplitRow[] {
+  const linkSum = new Map<string, Metrics>();
+  const addTo = (k: string, m: Metrics) => {
+    const cur = linkSum.get(k) ?? zeroMetrics();
+    for (const x of METRICS) cur[x] += m[x];
+    linkSum.set(k, cur);
+  };
+  for (const { linkId, day, m } of fold.perLink.values()) {
+    const g = fold.linkGroup.get(linkId);
+    if (!g) continue;
+    addTo('c:' + g.campaign + '|' + day, m);
+    addTo('g:' + g.campaign + '/' + g.adGroup + '|' + day, m);
+  }
+  const beyond = (total: Metrics, ...parts: (Metrics | undefined)[]) => {
+    const out = zeroMetrics();
+    for (const x of METRICS) out[x] = Math.max(0, total[x] - parts.reduce((a, p) => a + (p?.[x] ?? 0), 0));
+    return out;
+  };
+  const out: UnsplitRow[] = [];
+  for (const g of groups.adGroup.values()) {
+    const who = brand.adGroups.get(g.aa + '/' + g.aaGroup)!;
+    const rest = beyond(g.m, linkSum.get('g:' + g.aa + '/' + g.aaGroup + '|' + g.day));
+    if (allZero(rest)) continue;
+    out.push({ campaignId: who.campaignId, creatorId: who.creatorId, day: g.day, ...rest });
+    addTo('u:' + g.aa + '|' + g.day, rest);
+  }
+  for (const c of groups.campaign.values()) {
+    const rest = beyond(c.m, linkSum.get('c:' + c.aa + '|' + c.day), linkSum.get('u:' + c.aa + '|' + c.day));
+    if (allZero(rest)) continue;
+    out.push({ campaignId: brand.campaigns.get(c.aa)!, creatorId: null, day: c.day, ...rest });
+  }
+  return out;
+}
+
 /** replace the window's figures with the folded report's, for one brand, inside `tx` */
 export async function writeReport(
   tx: Tx,
   brandId: string,
   window: { startDate: string; endDate: string },
   fold: ReportFold,
+  /** the campaign and creator rows beyond the links (empty when the grouped report wasn't available) */
+  unsplit: UnsplitRow[] = [],
 ): Promise<WriteCounts> {
   // one sync per brand writes at a time (a manual retry and the daily run can overlap)
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'amazon-sync:' + brandId}))`);
@@ -294,7 +438,16 @@ export async function writeReport(
       ),
     );
 
-  return { matched: values.length, unmatched: unmatched.length, masked };
+  // the window's unsplit rows are replaced whole: they're worked out afresh from this run's report
+  await tx
+    .delete(unsplitDailyMetrics)
+    .where(
+      and(eq(unsplitDailyMetrics.brandId, brandId), between(unsplitDailyMetrics.day, window.startDate, window.endDate)),
+    );
+  const extra = unsplit.map((u) => ({ brandId, ...u, syncedAt: stamp }));
+  for (let i = 0; i < extra.length; i += 1000) await tx.insert(unsplitDailyMetrics).values(extra.slice(i, i + 1000));
+
+  return { matched: values.length, unmatched: unmatched.length, masked, unsplit: extra.length };
 }
 
 /** an error as a fixed sentence safe to store and show, and whether trying again could help. Amazon's own text and
@@ -315,7 +468,7 @@ function describeFailure(err: unknown, brandId: string): { message: string; retr
 
 export async function syncBrand(brandId: string, opts: SyncOptions = {}): Promise<SyncResult> {
   const now = opts.now ?? new Date();
-  const empty = { rowsIn: 0, matched: 0, unmatched: 0, masked: 0 };
+  const empty = { rowsIn: 0, matched: 0, unmatched: 0, masked: 0, unsplit: 0 };
   const [conn] = await db()
     .select({
       status: amazonConnections.status,
@@ -358,26 +511,45 @@ export async function syncBrand(brandId: string, opts: SyncOptions = {}): Promis
   const window = syncWindow(conn.timezone, now, opts.days ?? SYNC_DAYS);
   let rowsIn = 0;
   try {
-    const fold = new ReportFold(await linksByTag(brandId), window);
+    const [byTag, groups] = await Promise.all([linksByTag(brandId), brandGroups(brandId)]);
+    const fold = new ReportFold(byTag, window);
+    const grouped = new GroupFold(groups, window);
     await withSession(
       brandId,
       async (s) => {
         fold.reset();
+        grouped.reset();
         // only the brand's own advertiser: a vendor profile can hold other brands' advertisers too
         const advertiserId = await resolveAdvertiser(s, now);
         if (!advertiserId) throw new AmazonNeedsAdvertiserError();
-        return s.client.streamPerformanceReport(
-          { region: s.region, accessToken: s.accessToken, brandId, profileId: s.profileId ?? conn.profileId! },
-          window,
-          { advertiserIds: [advertiserId] },
-          (rows) => fold.add(rows),
-        );
+        const call = {
+          region: s.region,
+          accessToken: s.accessToken,
+          brandId,
+          profileId: s.profileId ?? conn.profileId!,
+        };
+        const filter = { advertiserIds: [advertiserId] };
+        const n = await s.client.streamPerformanceReport(call, window, filter, (rows) => fold.add(rows));
+        if (!groups.campaigns.size) return n;
+        // the campaigns' and creators' totals (they count links Amazon hides per link). A refusal (a 4xx that isn't
+        // about access) clears the unsplit rows rather than failing the whole sync; anything else fails it as usual.
+        try {
+          for (const level of ['CAMPAIGN', 'ADGROUP'] as const) {
+            await s.client.streamGroupReport(call, window, filter, level, (rows) => grouped.add(rows));
+          }
+        } catch (err) {
+          if (!(err instanceof AmazonRequestError)) throw err;
+          grouped.ok = false;
+          console.warn(`[amazon] grouped report for brand ${brandId} refused: ${err.logLine()}`);
+        }
+        return n;
       },
       { client: opts.client, now },
     );
     rowsIn = fold.rowsIn;
+    const unsplit = grouped.ok ? unsplitRows(fold, grouped, groups) : [];
     const counts = await db().transaction(async (tx) => {
-      const c = await writeReport(tx, brandId, window, fold);
+      const c = await writeReport(tx, brandId, window, fold, unsplit);
       const done = new Date();
       await tx
         .update(syncRuns)

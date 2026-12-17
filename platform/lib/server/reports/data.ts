@@ -69,8 +69,8 @@ async function dailyTotals(brandId: string, from: string, to: string, base: Repo
   if (to < from) return new Map<string, { clicks: number; sales: number }>();
   const rows = (await db().execute(sql`
     select m.day::text as day, coalesce(sum(m.clicks), 0)::bigint as clicks, coalesce(sum(${salesCol(base)}), 0)::bigint as sales
-    from link_daily_metrics m join tracking_links l on l.id = m.link_id
-    where l.brand_id = ${brandId} and m.day between ${from}::date and ${to}::date
+    from all_daily_metrics m
+    where m.brand_id = ${brandId} and m.day between ${from}::date and ${to}::date
     group by m.day`)) as unknown as { day: string; clicks: string; sales: string }[];
   return new Map(rows.map((r) => [r.day, { clicks: num(r.clicks), sales: num(r.sales) }]));
 }
@@ -99,8 +99,8 @@ async function placementTotals(brandId: string, from: string, to: string, clock:
 async function creatorTotals(brandId: string, from: string, to: string, clock: ReportClock, limit?: number) {
   const rows = (await db().execute(sql`
     select c.id, c.name, coalesce(sum(m.clicks), 0)::bigint as clicks, coalesce(sum(${salesCol(clock.base)}), 0)::bigint as sales
-    from link_daily_metrics m join tracking_links l on l.id = m.link_id join creators c on c.id = l.creator_id
-    where l.brand_id = ${brandId} and m.day between ${from}::date and ${to}::date and m.day < ${clock.today}::date
+    from all_daily_metrics m join creators c on c.id = m.creator_id
+    where m.brand_id = ${brandId} and m.day between ${from}::date and ${to}::date and m.day < ${clock.today}::date
     group by c.id, c.name
     having coalesce(sum(m.clicks), 0) > 0 or coalesce(sum(${salesCol(clock.base)}), 0) <> 0
     order by sales desc, c.name asc
@@ -245,7 +245,12 @@ export async function brandReportData(brandId: string, p: Period, clock: ReportC
   const monthCreators = weekly ? await creatorTotals(brandId, month.from, month.to, clock) : creatorsAll;
   const share = (part: number, whole: number) => (whole > 0 ? Math.min(1, part / whole) : 0);
   const periodSales = salesFinal + salesSettling;
-  const monthSales = weekly ? monthPlaces.reduce((a, x) => a + x.final + x.settling, 0) : periodSales;
+  // the month's sales from the same daily totals as the period's (they include Amazon's campaign and creator totals
+  // beyond the links, which belong to no placement)
+  const monthDays = weekly
+    ? await dailyTotals(brandId, month.from, month.to < yesterday ? month.to : yesterday, clock.base)
+    : days;
+  const monthSales = weekly ? [...monthDays.values()].reduce((a, x) => a + x.sales, 0) : periodSales;
   const commission = weekly ? monthCommission * share(periodSales, monthSales) : monthCommission;
 
   const byCreator = new Map(stmts.map((s) => [s.creatorId, num(s.commission)]));

@@ -112,6 +112,20 @@ export interface ReportRow {
   totalSalesCents: number;
 }
 
+/** the coarser report levels: a campaign (aa_campaignid) or an ad group (aa_campaignid plus aa_adgroupid, one per
+    creator in an AIC campaign). Amazon hides a link under 10 lifetime clicks, but its clicks still count here. */
+export type GroupLevel = 'CAMPAIGN' | 'ADGROUP';
+
+/** one day of one campaign or ad group, as Amazon reports it. Ids and names both kept: we match on either, since
+    our tag values are what Amazon shows as the campaign's and ad group's names. */
+export type GroupRow = Omit<ReportRow, 'adGroupId' | 'creativeId' | 'publisher'> & {
+  level: GroupLevel;
+  campaignName: string | null;
+  /** null at the CAMPAIGN level */
+  adGroupId: string | null;
+  adGroupName: string | null;
+};
+
 /** who a call is for: the brand's region and access token, the advertiser profile (Amazon-Advertising-API-Scope),
     and our brand id (the live client ignores it; the mock builds its fixtures from it) */
 export interface AmazonCall {
@@ -144,6 +158,14 @@ export interface AmazonClient {
     range: { startDate: string; endDate: string },
     filter: { advertiserIds?: string[] } | undefined,
     onRows: (rows: ReportRow[]) => void,
+  ): Promise<number>;
+  /** The same report grouped by CAMPAIGN or ADGROUP: daily rows, streamed the same way. */
+  streamGroupReport(
+    call: ProfileCall,
+    range: { startDate: string; endDate: string },
+    filter: { advertiserIds?: string[] } | undefined,
+    level: GroupLevel,
+    onRows: (rows: GroupRow[]) => void,
   ): Promise<number>;
   /** a publisher to use when the admin hasn't chosen one for a placement: the mock's fixtures; live has none */
   defaultPublisherId(placement: Placement): string | null;
@@ -342,6 +364,41 @@ export function normalizeReportEntry(raw: unknown, fallbackDate?: string): Repor
     adGroupId,
     creativeId,
     publisher: typeof r.publisher === 'string' ? r.publisher.slice(0, 200) : null,
+    clicks: toCount(r['Click-throughs']),
+    detailPageViews: toCount(r.attributedDetailPageViewsClicks14d),
+    addToCarts: toCount(r.attributedAddToCartClicks14d),
+    purchases: toCount(r.attributedPurchases14d),
+    unitsSold: toCount(r.unitsSold14d),
+    salesCents: toCents(r.attributedSales14d),
+    totalDetailPageViews: toCount(r.attributedTotalDetailPageViewsClicks14d),
+    totalAddToCarts: toCount(r.attributedTotalAddToCartClicks14d),
+    totalPurchases: toCount(r.attributedTotalPurchases14d),
+    totalUnitsSold: toCount(r.totalUnitsSold14d),
+    totalSalesCents: toCents(r.totalAttributedSales14d),
+  };
+}
+
+const nameOf = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 255) : null);
+
+/** One CAMPAIGN or ADGROUP report entry to a GroupRow; null when it can't be placed (no date, or no campaign, or no
+    ad group at the ADGROUP level). Ids or names are accepted, whichever Amazon sends. */
+export function normalizeGroupEntry(raw: unknown, level: GroupLevel, fallbackDate?: string): GroupRow | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const date = toIsoDay(r.date) ?? fallbackDate ?? null;
+  const campaignId = idOf(r.campaignId ?? r.campaignid);
+  const campaignName = nameOf(r.campaignName ?? r.campaignname);
+  const adGroupId = level === 'ADGROUP' ? idOf(r.adGroupId ?? r.adgroupId ?? r.adgroupid) : null;
+  const adGroupName = level === 'ADGROUP' ? nameOf(r.adGroupName ?? r.adgroupName ?? r.adgroupname) : null;
+  if (!date || !(campaignId || campaignName)) return null;
+  if (level === 'ADGROUP' && !(adGroupId || adGroupName)) return null;
+  return {
+    level,
+    date,
+    campaignId: campaignId ?? campaignName!,
+    campaignName,
+    adGroupId: level === 'ADGROUP' ? (adGroupId ?? adGroupName) : null,
+    adGroupName,
     clicks: toCount(r['Click-throughs']),
     detailPageViews: toCount(r.attributedDetailPageViewsClicks14d),
     addToCarts: toCount(r.attributedAddToCartClicks14d),
@@ -604,6 +661,7 @@ export function liveClient(opts: LiveClientOptions): AmazonClient {
   /** every page of one report request; `onPage` answers false to stop early */
   async function reportPages(
     call: ProfileCall,
+    groupBy: 'CREATIVE' | GroupLevel,
     startDate: string,
     endDate: string,
     advertiserIds: string[] | undefined,
@@ -620,7 +678,7 @@ export function liveClient(opts: LiveClientOptions): AmazonClient {
         'the performance report',
         {
           reportType: 'PERFORMANCE',
-          groupBy: 'CREATIVE',
+          groupBy,
           startDate: amazonDay(startDate),
           endDate: amazonDay(endDate),
           count: REPORT_PAGE,
@@ -644,6 +702,67 @@ export function liveClient(opts: LiveClientOptions): AmazonClient {
       cursorId = next;
     }
     throw new AmazonResponseError('the performance report (too many pages)');
+  }
+
+  /** one report, streamed: rows without a date mean Amazon summed the range, so then it is asked one day at a time
+      (each row then has its day) */
+  async function streamReport<T extends { date: string }>(
+    call: ProfileCall,
+    groupBy: 'CREATIVE' | GroupLevel,
+    range: { startDate: string; endDate: string },
+    filter: { advertiserIds?: string[] } | undefined,
+    normalize: (entry: unknown, fallbackDate?: string) => T | null,
+    onRows: (rows: T[]) => void,
+  ): Promise<number> {
+    const advertisers = filter?.advertiserIds;
+    const deadline = clock() + reportDeadlineMs;
+    const oneDay = range.startDate === range.endDate;
+    let total = 0;
+    let first = true;
+    let summed = false;
+    // entries that can't be placed are left out; the first one's field names (never its values) go to the log
+    let dropped = 0;
+    let droppedKeys = '';
+    const drop = (e: unknown) => {
+      if (!dropped++ && e && typeof e === 'object') droppedKeys = Object.keys(e).slice(0, 30).join(',');
+    };
+    await reportPages(call, groupBy, range.startDate, range.endDate, advertisers, deadline, (entries) => {
+      if (first && !oneDay && entries.some((e) => !normalize(e) && normalize(e, range.startDate))) {
+        summed = true;
+        return false;
+      }
+      first = false;
+      const rows: T[] = [];
+      for (const e of entries) {
+        const row = normalize(e, oneDay ? range.startDate : undefined);
+        if (row) rows.push(row);
+        else if (!oneDay && normalize(e, range.startDate)) {
+          throw new AmazonResponseError('the performance report (rows without a date)');
+        } else drop(e);
+      }
+      if (rows.length) onRows(rows);
+      total += rows.length;
+    });
+    if (summed) {
+      for (let d = range.startDate; d <= range.endDate; d = addDays(d, 1)) {
+        await reportPages(call, groupBy, d, d, advertisers, deadline, (entries) => {
+          const rows: T[] = [];
+          for (const e of entries) {
+            const row = normalize(e, d);
+            if (row) rows.push({ ...row, date: d });
+            else drop(e);
+          }
+          if (rows.length) onRows(rows);
+          total += rows.length;
+        });
+      }
+    }
+    if (dropped) {
+      console.warn(
+        `[amazon] ${groupBy} report: left out ${dropped} entries it could not place (fields: ${droppedKeys})`,
+      );
+    }
+    return total;
   }
 
   return {
@@ -725,47 +844,12 @@ export function liveClient(opts: LiveClientOptions): AmazonClient {
         }));
     },
 
-    async streamPerformanceReport(call, range, filter, onRows) {
-      const advertisers = filter?.advertiserIds;
-      const deadline = clock() + reportDeadlineMs;
-      const oneDay = range.startDate === range.endDate;
-      let total = 0;
-      let first = true;
-      let summed = false;
-      await reportPages(call, range.startDate, range.endDate, advertisers, deadline, (entries) => {
-        // rows without a date mean Amazon summed the range: then ask one day at a time, so each row has its day
-        if (
-          first &&
-          !oneDay &&
-          entries.some((e) => !normalizeReportEntry(e) && normalizeReportEntry(e, range.startDate))
-        ) {
-          summed = true;
-          return false;
-        }
-        first = false;
-        const rows: ReportRow[] = [];
-        for (const e of entries) {
-          const row = normalizeReportEntry(e, oneDay ? range.startDate : undefined);
-          if (row) rows.push(row);
-          else if (!oneDay && normalizeReportEntry(e, range.startDate)) {
-            throw new AmazonResponseError('the performance report (rows without a date)');
-          }
-        }
-        if (rows.length) onRows(rows);
-        total += rows.length;
-      });
-      if (!summed) return total;
-      for (let d = range.startDate; d <= range.endDate; d = addDays(d, 1)) {
-        await reportPages(call, d, d, advertisers, deadline, (entries) => {
-          const rows = entries
-            .map((e) => normalizeReportEntry(e, d))
-            .filter((r): r is ReportRow => !!r)
-            .map((r) => ({ ...r, date: d }));
-          if (rows.length) onRows(rows);
-          total += rows.length;
-        });
-      }
-      return total;
+    streamPerformanceReport(call, range, filter, onRows) {
+      return streamReport(call, 'CREATIVE', range, filter, (e, d) => normalizeReportEntry(e, d), onRows);
+    },
+
+    streamGroupReport(call, range, filter, level, onRows) {
+      return streamReport(call, level, range, filter, (e, d) => normalizeGroupEntry(e, level, d), onRows);
     },
 
     defaultPublisherId() {

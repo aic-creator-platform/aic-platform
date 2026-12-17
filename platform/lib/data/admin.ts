@@ -156,8 +156,8 @@ export async function listBrands(): Promise<TableData> {
       (select count(*)::int from campaigns c where c.brand_id = b.id and c.status <> 'archived') as campaigns,
       (select count(distinct cc.creator_id)::int from campaign_creators cc join campaigns c on c.id = cc.campaign_id
         where c.brand_id = b.id and cc.status = 'active') as creators,
-      (select coalesce(sum(m.sales_cents), 0)::bigint from link_daily_metrics m join tracking_links l on l.id = m.link_id
-        where l.brand_id = b.id and m.day between current_date - 30 and current_date - 15) as final_30
+      (select coalesce(sum(m.sales_cents), 0)::bigint from all_daily_metrics m
+        where m.brand_id = b.id and m.day between current_date - 30 and current_date - 15) as final_30
     from brands b
     left join amazon_connections ac on ac.brand_id = b.id
     where b.archived_at is null
@@ -286,11 +286,11 @@ export async function listCreators(view: 'all' | 'invited' | 'applied' = 'all'):
     earned: string | number;
   }>(sql`
     with m as (
-      select l.creator_id, sum(d.clicks)::int as clicks,
+      select d.creator_id, sum(d.clicks)::int as clicks,
         coalesce(sum(d.sales_cents) filter (where d.day <= ${c.lastFinal}::date), 0)::bigint as final_sales
-      from link_daily_metrics d join tracking_links l on l.id = d.link_id
-      where d.day between ${c.from30}::date and ${c.to}::date
-      group by l.creator_id
+      from all_daily_metrics d
+      where d.day between ${c.from30}::date and ${c.to}::date and d.creator_id is not null
+      group by d.creator_id
     ), s as (
       select creator_id, sum(total_cents)::bigint as earned from statements
       where month = ${month.month.first}::date group by creator_id
@@ -373,10 +373,10 @@ export async function getAdminCreator(ref: string): Promise<{
   const month = await reportMonth(c);
   const [f] = await rowsOf<{ clicks: number; final_sales: string; earned: string }>(sql`
     select
-      coalesce((select sum(d.clicks) from link_daily_metrics d join tracking_links l on l.id = d.link_id
-        where l.creator_id = ${cr.id}::uuid and d.day between ${c.from30}::date and ${c.to}::date), 0)::int as clicks,
-      coalesce((select sum(d.sales_cents) from link_daily_metrics d join tracking_links l on l.id = d.link_id
-        where l.creator_id = ${cr.id}::uuid and d.day between ${c.from30}::date and ${c.lastFinal}::date), 0)::text
+      coalesce((select sum(d.clicks) from all_daily_metrics d
+        where d.creator_id = ${cr.id}::uuid and d.day between ${c.from30}::date and ${c.to}::date), 0)::int as clicks,
+      coalesce((select sum(d.sales_cents) from all_daily_metrics d
+        where d.creator_id = ${cr.id}::uuid and d.day between ${c.from30}::date and ${c.lastFinal}::date), 0)::text
         as final_sales,
       coalesce((select sum(total_cents) from statements where creator_id = ${cr.id}::uuid
         and month = ${month.month.first}::date), 0)::text as earned`);
@@ -557,11 +557,11 @@ export async function listAllCampaigns(): Promise<TableData> {
     settling: string;
   }>(sql`
     with m as (
-      select l.campaign_id,
+      select d.campaign_id,
         coalesce(sum(d.sales_cents) filter (where d.day <= ${c.lastFinal}::date), 0)::text as final_sales,
         coalesce(sum(d.sales_cents) filter (where d.day > ${c.lastFinal}::date), 0)::text as settling
-      from link_daily_metrics d join tracking_links l on l.id = d.link_id
-      group by l.campaign_id
+      from all_daily_metrics d
+      group by d.campaign_id
     )
     select ca.id, ca.slug, ca.name, b.name as brand, b.slug as brand_slug, ca.status, ca.starts_on::text,
       ca.ends_on::text,
@@ -832,7 +832,7 @@ async function dailyTotals(from: string, to: string) {
       from statements group by month
     ), d as (
       select m.day, sum(m.sales_cents) as sales, sum(m.clicks)::int as clicks
-      from link_daily_metrics m where m.day between ${from}::date and ${to}::date group by m.day
+      from all_daily_metrics m where m.day between ${from}::date and ${to}::date group by m.day
     )
     select d.day::text as day, d.sales::text as sales, d.clicks, round(d.sales * coalesce(r.rate, 0))::text as earned
     from d left join r on r.m = to_char(d.day, 'YYYY-MM')
@@ -910,7 +910,7 @@ export async function listCohorts(): Promise<TableData> {
         from creators cr where cr.status in ('active', 'inactive')
       )
       select j.cohort, to_char(d.day, 'YYYY-MM') as m, sum(d.sales_cents)::text as sales
-      from j join tracking_links l on l.creator_id = j.id join link_daily_metrics d on d.link_id = l.id
+      from j join all_daily_metrics d on d.creator_id = j.id
       where j.cohort >= ${first} and d.day <= ${c.to}::date
       group by 1, 2`),
   ]);
@@ -1204,7 +1204,7 @@ export async function getAdminOverview(): Promise<AdminOverviewData> {
       select coalesce(sum(sales_cents) filter (where day <= ${c.lastFinal}::date), 0)::text as final_sales,
         coalesce(sum(sales_cents) filter (where day >= ${settleFrom}::date), 0)::text as settling_sales,
         coalesce(sum(clicks), 0)::int as clicks
-      from link_daily_metrics where day between ${c.from30}::date and ${c.to}::date`),
+      from all_daily_metrics where day between ${c.from30}::date and ${c.to}::date`),
     dailyTotals(windowFrom, c.to),
     rowsOf<{ active: number; all: number }>(sql`
       select count(*) filter (where status = 'active')::int as active, count(*)::int as all from creators`),

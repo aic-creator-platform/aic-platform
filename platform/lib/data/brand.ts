@@ -11,8 +11,9 @@ import { findInvite } from '@/lib/server/invites';
 import { activeBrandId, assertBrand, canSeeBrand, getViewer, requireActor, type Viewer } from '@/lib/server/viewer';
 /* AIC Creator Platform: queries behind the brand screens (and the admin's view of one brand).
    Every function resolves the viewer first: a brand user only ever reads their own brand (assertBrand), an admin
-   any brand. Figures come from link_daily_metrics; a day is final once day + 14 < today (UTC), the rest is still
-   settling. Money is cents in the database and dollars in the display shapes. */
+   any brand. Figures come from link_daily_metrics (per link and placement) and all_daily_metrics (totals by brand,
+   campaign or creator, which also count what Amazon reports only as a campaign or creator total); a day is final
+   once day + 14 < today (UTC), the rest is still settling. Money is cents in the database and dollars in the display shapes. */
 import {
   CLICKS,
   SALES,
@@ -263,12 +264,101 @@ function groupLinks(links: LinkFig[], key: (l: LinkFig) => string) {
       ...g,
       clicks: s((l) => l.clicks),
       finClicks: s((l) => l.finClicks),
+      setClicks: s((l) => l.setClicks),
       purchases: s((l) => l.purchases),
       fin: s((l) => l.fin),
       settling: s((l) => l.settling),
       weeks: Array.from({ length: 7 }, (_x, k) => s((l) => l.weeks[k] ?? 0)),
     };
   });
+}
+
+/** What Amazon reports for a campaign or creator beyond its links' figures (links under 10 lifetime clicks are
+    hidden per link but counted in those totals), per campaign and creator (null: the campaign only), with the same
+    figures as a link: lifetime by default, or from `from`. */
+interface UnsplitFig {
+  campaignId: string;
+  creatorId: string | null;
+  clicks: number;
+  finClicks: number;
+  setClicks: number;
+  purchases: number;
+  fin: number;
+  settling: number;
+  weeks: number[];
+}
+
+async function unsplitFigures(
+  brandId: string,
+  opts: { campaignId?: string; from?: string } = {},
+): Promise<UnsplitFig[]> {
+  const today = todayIso();
+  const cut = finalCutoff(today);
+  const w = formWeekStarts(today);
+  const rows = (await db().execute(sql`
+    select u.campaign_id, u.creator_id, to_char(u.day, 'YYYY-MM-DD') as day, sum(u.clicks)::int as clicks,
+      sum(u.purchases)::int as purchases, sum(u.sales_cents)::float8 as sales
+    from unsplit_daily_metrics u
+    where u.brand_id = ${brandId} and u.day < ${today}::date
+      ${opts.campaignId ? sql`and u.campaign_id = ${opts.campaignId}` : sql``}
+    group by u.campaign_id, u.creator_id, u.day`)) as unknown as Record<string, unknown>[];
+  const from = opts.from ?? '1970-01-01';
+  const out = new Map<string, UnsplitFig>();
+  for (const r of rows) {
+    const creatorId = (r.creator_id as string | null) ?? null;
+    const k = String(r.campaign_id) + '|' + (creatorId ?? '');
+    const f = out.get(k) ?? {
+      campaignId: String(r.campaign_id),
+      creatorId,
+      clicks: 0,
+      finClicks: 0,
+      setClicks: 0,
+      purchases: 0,
+      fin: 0,
+      settling: 0,
+      weeks: new Array(7).fill(0),
+    };
+    out.set(k, f);
+    const day = String(r.day);
+    const clicks = n(r.clicks);
+    const sales = n(r.sales);
+    const wk = w.starts.findIndex((st, i) => day >= st && (i === 6 || day < w.starts[i + 1]));
+    if (wk > -1 && day <= w.last) f.weeks[wk] += sales;
+    if (day < from) continue;
+    f.clicks += clicks;
+    f.purchases += n(r.purchases);
+    if (day <= cut) {
+      f.finClicks += clicks;
+      f.fin += sales;
+    } else {
+      f.setClicks += clicks;
+      f.settling += sales;
+    }
+  }
+  return [...out.values()];
+}
+
+/** adds the unsplit figures to grouped links, matched by `keyOf` (null: belongs to no group) */
+function withUnsplit<G extends ReturnType<typeof groupLinks>[number]>(
+  groups: G[],
+  extra: UnsplitFig[],
+  groupKey: (g: G) => string,
+  keyOf: (u: UnsplitFig) => string | null,
+): G[] {
+  const by = new Map(groups.map((g) => [groupKey(g), g]));
+  for (const u of extra) {
+    const k = keyOf(u);
+    const g = k === null ? undefined : by.get(k);
+    if (!g) continue;
+    g.clicks += u.clicks;
+    g.finClicks += u.finClicks;
+    g.setClicks += u.setClicks;
+    g.purchases += u.purchases;
+    g.fin += u.fin;
+    g.settling += u.settling;
+    g.weeks = g.weeks.map((x, i) => x + (u.weeks[i] ?? 0));
+  }
+  return groups;
 }
 
 /* ---- the brand ---- */
@@ -469,12 +559,12 @@ export async function getBrandOverview(brandRef: string): Promise<BrandOverviewD
 
   const [rows, people] = await Promise.all([
     db().execute(sql`
-      select l.creator_id, l.placement, to_char(m.day, 'YYYY-MM-DD') as day,
+      select m.creator_id, m.placement, to_char(m.day, 'YYYY-MM-DD') as day,
         sum(m.clicks)::int as clicks, sum(m.detail_page_views)::int as dpv, sum(m.add_to_carts)::int as atc,
         sum(m.purchases)::int as purchases, sum(m.units_sold)::int as units, sum(m.sales_cents)::float8 as sales
-      from link_daily_metrics m join tracking_links l on l.id = m.link_id
-      where l.brand_id = ${b.id} and m.day >= ${from}::date and m.day < ${today}::date
-      group by l.creator_id, l.placement, m.day`) as unknown as Promise<Record<string, unknown>[]>,
+      from all_daily_metrics m
+      where m.brand_id = ${b.id} and m.day >= ${from}::date and m.day < ${today}::date
+      group by m.creator_id, m.placement, m.day`) as unknown as Promise<Record<string, unknown>[]>,
     db().execute(sql`
       select cr.id, cr.name, cr.handle, cr.slug, cr.photo_key, cc.status
       from campaign_creators cc join campaigns c on c.id = cc.campaign_id join creators cr on cr.id = cc.creator_id
@@ -507,6 +597,9 @@ export async function getBrandOverview(brandRef: string): Promise<BrandOverviewD
     const p = prevIdx.get(day);
     if (i !== undefined) METRICS.forEach((m) => (series[m][i] += v[m]));
     if (p !== undefined) METRICS.forEach((m) => (prev[m][p] += v[m]));
+    // Amazon's campaign and creator totals beyond the links (links under 10 clicks): in the brand's figures only,
+    // since they belong to no placement
+    if (!r.placement) continue;
     const key = PLACE_KEY[r.placement as PlacementKind];
     const cid = String(r.creator_id);
     const c = byCreator.get(cid) ?? { mc: blank(), lib: blank(), fb: blank() };
@@ -686,8 +779,14 @@ const nameSlug = (t: string) =>
 export async function listCampaigns(brandRef: string): Promise<TableData> {
   const { b } = await brandFor(brandRef);
   const today = todayIso();
-  const [camps, links] = await Promise.all([campaignRows(b.id), linkFigures(b.id)]);
-  const by = new Map(groupLinks(links, (l) => l.campaignId).map((g) => [g.first.campaignId, g]));
+  const [camps, links, extra] = await Promise.all([campaignRows(b.id), linkFigures(b.id), unsplitFigures(b.id)]);
+  const groups = withUnsplit(
+    groupLinks(links, (l) => l.campaignId),
+    extra,
+    (g) => g.first.campaignId,
+    (u) => u.campaignId,
+  );
+  const by = new Map(groups.map((g) => [g.first.campaignId, g]));
   return {
     head: ['Campaign', 'Creators', 'Dates', 'Final sales', 'Settling', 'Status'],
     rows: camps.map((c) => {
@@ -709,13 +808,19 @@ export async function listCampaignDetails(brandRef: string): Promise<BrandCampai
   const { b } = await brandFor(brandRef);
   const today = todayIso();
   const cut = finalCutoff(today);
-  const [camps, links] = await Promise.all([campaignRows(b.id), linkFigures(b.id)]);
-  const by = new Map(groupLinks(links, (l) => l.campaignId).map((g) => [g.first.campaignId, g]));
+  const [camps, links, extra] = await Promise.all([campaignRows(b.id), linkFigures(b.id), unsplitFigures(b.id)]);
+  const groups = withUnsplit(
+    groupLinks(links, (l) => l.campaignId),
+    extra,
+    (g) => g.first.campaignId,
+    (u) => u.campaignId,
+  );
+  const by = new Map(groups.map((g) => [g.first.campaignId, g]));
   return camps.map((c) => {
     const g = by.get(c.id);
     const fin = g?.fin ?? 0;
     const settling = g?.settling ?? 0;
-    const setClicks = g ? g.links.reduce((a, l) => a + l.setClicks, 0) : 0;
+    const setClicks = g?.setClicks ?? 0;
     /* projected: the settling days' clicks at the campaign's final sales per click, never under what is reported */
     const proj = Math.max(settling, g && g.finClicks ? Math.round((fin / g.finClicks) * setClicks) : 0);
     const recent = c.startsOn > addDays(today, -30) && c.startsOn <= cut;
@@ -773,7 +878,7 @@ const formWeeksDays = () => formWeekStarts().daysIn;
 /** One campaign's creators tab: every creator with links in it, to date. */
 export async function listCampaignCreators(campaignId: CampaignId): Promise<TableData> {
   const c = await campaignFor(campaignId);
-  const [links, enrolled] = await Promise.all([
+  const [links, enrolled, extra] = await Promise.all([
     linkFigures(c.brandId, { campaignId: c.id }),
     db().execute(sql`
       select cr.id, cr.name, cr.handle, cr.slug,
@@ -781,9 +886,15 @@ export async function listCampaignCreators(campaignId: CampaignId): Promise<Tabl
       from campaign_creators cc join creators cr on cr.id = cc.creator_id
       where cc.campaign_id = ${c.id} and cc.status = 'active'
       order by cr.name`) as unknown as Promise<Record<string, unknown>[]>,
+    unsplitFigures(c.brandId, { campaignId: c.id }),
   ]);
   const daysIn = formWeeksDays();
-  const groups = groupLinks(links, (l) => l.creatorId).sort((a, b) => b.fin + b.settling - (a.fin + a.settling));
+  const groups = withUnsplit(
+    groupLinks(links, (l) => l.creatorId),
+    extra,
+    (g) => g.first.creatorId,
+    (u) => u.creatorId,
+  ).sort((a, b) => b.fin + b.settling - (a.fin + a.settling));
   const seen = new Set(groups.map((g) => g.first.creatorId));
   return {
     head: ['Creator', 'Handle', 'Placements', 'Clicks', 'Purchases', 'Final sales', 'Settling', 'Form'],
@@ -862,7 +973,7 @@ export async function listBrandCreators(brandRef: string, page = 1): Promise<Tab
   if (page > 1)
     return { head: ['Creator', 'Handle', 'Campaign', 'Clicks', 'Purchases', 'Final sales', 'Settling'], rows: [] };
   const from = addDays(todayIso(), -30);
-  const [links, enrolled] = await Promise.all([
+  const [links, enrolled, extra] = await Promise.all([
     linkFigures(b.id, { from }),
     db().execute(sql`
       select cr.id, cr.name, cr.handle, cr.slug, c.name as campaign,
@@ -870,9 +981,15 @@ export async function listBrandCreators(brandRef: string, page = 1): Promise<Tab
       from campaign_creators cc join campaigns c on c.id = cc.campaign_id join creators cr on cr.id = cc.creator_id
       where c.brand_id = ${b.id} and cc.status = 'active'
       order by cr.name, c.name`) as unknown as Promise<Record<string, unknown>[]>,
+    unsplitFigures(b.id, { from }),
   ]);
   const daysIn = formWeeksDays();
-  const groups = groupLinks(links, (l) => l.creatorId);
+  const groups = withUnsplit(
+    groupLinks(links, (l) => l.creatorId),
+    extra,
+    (g) => g.first.creatorId,
+    (u) => u.creatorId,
+  );
   const seen = new Set(groups.map((g) => g.first.creatorId));
   /* creators on a campaign without a link yet still belong on the list, at zero */
   const waiting = new Map<
