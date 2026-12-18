@@ -44,22 +44,28 @@ export const OVERVIEW_SERIES = {
 };
 
 export const OVERVIEW_PLACES: OverviewPlacement[] = [
-  { id: 'mc', name: 'ManyChat', clicks: 7202, fin: 12869.2, rep: 9021.05, proj: 10850.62 },
-  { id: 'lib', name: 'Link-in-bio', clicks: 6631, fin: 9014.11, rep: 6318.71, proj: 7600.22 },
-  { id: 'fb', name: 'Facebook bio button', clicks: 4587, fin: 6462.94, rep: 4530.39, proj: 5449.21 },
+  { id: 'mc', name: 'ManyChat', clicks: 7202, finClicks: 7202, fin: 12869.2, rep: 9021.05, proj: 10850.62 },
+  { id: 'lib', name: 'Link-in-bio', clicks: 6631, finClicks: 6631, fin: 9014.11, rep: 6318.71, proj: 7600.22 },
+  { id: 'fb', name: 'Facebook bio button', clicks: 4587, finClicks: 4587, fin: 6462.94, rep: 4530.39, proj: 5449.21 },
 ];
 
 /* the illustration predates the ManyChat growth link: it reads zero there, so the totals stay as drawn */
-type StandInCreator = Omit<OverviewCreator, 'fin' | 'rep' | 'proj' | 'clk' | 'form'> & {
-  [K in 'fin' | 'rep' | 'proj' | 'clk']: Omit<OverviewCreator[K], 'mcg'>;
-} & { form: Omit<OverviewCreator['form'], 'mcg'> };
+type Drawn = 'fin' | 'rep' | 'proj' | 'clk';
+type StandInCreator = Pick<OverviewCreator, 'n' | 'h' | 'img'> & {
+  [K in Drawn]: Omit<OverviewCreator[K], 'mcg' | 'hid'>;
+} & { form: Omit<OverviewCreator['form'], 'mcg' | 'hid'> };
+const NONE = { mc: 0, mcg: 0, lib: 0, fb: 0, hid: 0 };
 const withGrowth = (c: StandInCreator): OverviewCreator => ({
   ...c,
-  fin: { ...c.fin, mcg: 0 },
-  rep: { ...c.rep, mcg: 0 },
-  proj: { ...c.proj, mcg: 0 },
-  clk: { ...c.clk, mcg: 0 },
-  form: { ...c.form, mcg: [0, 0, 0, 0, 0, 0] },
+  fin: { ...NONE, ...c.fin },
+  rep: { ...NONE, ...c.rep },
+  proj: { ...NONE, ...c.proj },
+  clk: { ...NONE, ...c.clk },
+  buyFin: NONE,
+  buyRep: NONE,
+  thenFin: NONE,
+  thenAll: NONE,
+  form: { ...c.form, mcg: [0, 0, 0, 0, 0, 0], hid: [0, 0, 0, 0, 0, 0] },
 });
 
 const CREATORS_DRAWN: StandInCreator[] = [
@@ -145,16 +151,6 @@ const CREATORS_DRAWN: StandInCreator[] = [
   },
 ];
 export const OVERVIEW_CREATORS: OverviewCreator[] = CREATORS_DRAWN.map(withGrowth);
-
-/** last week's position for each of this week's positions, per placement, so a move is always possible from that rank */
-export const OVERVIEW_LAST_WEEK = {
-  all: [1, 0, 2, 4, 3, 5, 7, 6],
-  mc: [0, 3, 1, 2, 5, 4, 6, 7],
-  mcg: [0, 1, 2, 3, 4, 5, 6, 7],
-  lib: [2, 0, 1, 3, 4, 7, 5, 6],
-  fb: [1, 2, 0, 3, 6, 4, 5, 7],
-};
-export const OVERVIEW_AOV = 49.3;
 
 /* The example creator's earnings tile (Home). Commission by day, Nov 3 to Dec 2: stand-ins shaped on the
    brand's sales and scaled to the tile's own totals ($572.20 final, $212.30 settling, $784.50 commission).

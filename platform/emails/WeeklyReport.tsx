@@ -2,7 +2,7 @@
 import { DaysAgedTd } from '@/components/partials/DaysAged';
 import { Money } from '@/components/ui/Money';
 import { count, moneyText } from '@/lib/format';
-import { PLACEMENT_NAME } from '@/lib/placements';
+import { placementName } from '@/lib/placements';
 import { ROUTES } from '@/lib/routes';
 import type { WeeklyReportData } from '@/lib/types';
 
@@ -66,9 +66,9 @@ export function WeeklyReport({ r }: { r: WeeklyReportData }) {
           <table className="m-email__rows">
             <tbody>
               {r.places.map((p) => (
-                <tr key={p.placement}>
+                <tr key={p.placement ?? 'hidden'}>
                   <td>
-                    {PLACEMENT_NAME[p.placement]}
+                    {placementName(p.placement)}
                     <small>{count(p.clicks) + ' clicks'}</small>
                   </td>
                   <td>

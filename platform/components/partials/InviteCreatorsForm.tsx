@@ -53,14 +53,13 @@ export function InviteCreatorsForm({
   const [q, setQ] = useState('');
   /* opened from a table with creators ticked (admin creators): they come pre-picked */
   const box = useTableBox();
-  const ticked = box ? [...box.selected].join('|') : '';
+  /* (a tick is kept by the row's place in its table, so the row itself says who it is) */
+  const ticked = box ? [...box.selected].map((k) => box.rowOf(k)?.Id ?? '').join('|') : '';
   const [tickedSeen, setTickedSeen] = useState('');
   if (ticked !== tickedSeen) {
     setTickedSeen(ticked);
-    const want = new Set(ticked.split('|').map((h) => h.replace(/^@/, '').toLowerCase()));
-    const ids = d.candidates
-      .filter((c) => want.has(c.handle.replace(/^@/, '').toLowerCase()))
-      .map((c) => c.id ?? c.handle);
+    const want = new Set(ticked.split('|').filter(Boolean));
+    const ids = d.candidates.filter((c) => c.id && want.has(c.id)).map((c) => c.id!);
     if (ids.length) setPicked(new Set(ids));
   }
   const n = picked.size;
@@ -197,6 +196,12 @@ export function InviteCreatorsForm({
               </div>
             ))}
           </div>
+          {Object.values(rates).every((r) => r === 0) && (
+            <p className="a-field__help -warn" role="note">
+              No default rates are set for this campaign, so these start at 0%: a creator invited like this earns
+              nothing on sales. Enter their rates here, or set the defaults in Commission rules first.
+            </p>
+          )}
         </fieldset>
         <div className="a-field">
           <label className="a-field__label" htmlFor="ic-ret">
@@ -225,7 +230,10 @@ export function InviteCreatorsForm({
             name="message"
             maxLength={500}
             aria-describedby="ic-msg-help"
-            defaultValue={campaignName + ' runs to ' + endsOn + ". We'd love to have you on it."}
+            defaultValue={
+              (/^no end date$/i.test(endsOn) ? campaignName + ' is open now' : campaignName + ' runs to ' + endsOn) +
+              ". We'd love to have you on it."
+            }
           />
           <p className="a-field__help" id="ic-msg-help">
             Shown on their invite page.
@@ -233,13 +241,7 @@ export function InviteCreatorsForm({
         </div>
       </div>
       <div className="m-dialog__foot" hidden={mode !== 'pick'}>
-        <FormConfirm
-          className="a-button -primary"
-          dialog="invite-creators"
-          action={inviteCreators}
-          toast={n + (n === 1 ? ' invite sent' : ' invites sent')}
-          disabled={n === 0}
-        >
+        <FormConfirm className="a-button -primary" dialog="invite-creators" action={inviteCreators} disabled={n === 0}>
           {'Send ' + n + (n === 1 ? ' invite' : ' invites')}
         </FormConfirm>
       </div>

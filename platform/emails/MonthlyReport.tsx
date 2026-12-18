@@ -2,7 +2,7 @@
 import { DaysAgedTd } from '@/components/partials/DaysAged';
 import { Money } from '@/components/ui/Money';
 import { count, dollars, moneyText } from '@/lib/format';
-import { PLACEMENT_NAME } from '@/lib/placements';
+import { placementName } from '@/lib/placements';
 import { ROUTES } from '@/lib/routes';
 import type { MonthlyReportData } from '@/lib/types';
 
@@ -15,7 +15,11 @@ export function MonthlyReport({ r }: { r: MonthlyReportData }) {
       <div className="m-email">
         <p className="m-email__meta">
           <b>{r.brand + ', ' + r.month + ': ' + moneyText(r.final) + ' in final sales from creators'}</b>
-          <span>{'Plus ' + moneyText(r.settling) + ' still settling from clicks since ' + r.settlingFrom + '.'}</span>
+          <span>
+            {r.allFinal
+              ? 'Every sale this month is final.'
+              : 'Plus ' + moneyText(r.settling) + ' still settling from clicks since ' + r.settlingFrom + '.'}
+          </span>
         </p>
         <div className="m-email__body">
           <p className="m-email__brand u-onNavy">
@@ -35,10 +39,16 @@ export function MonthlyReport({ r }: { r: MonthlyReportData }) {
             <Money v={r.final} />
           </p>
           <p className="m-email__more">
-            <span className="a-amount -settling">
-              <Money v={r.settling} />
-            </span>
-            {' still settling from clicks since ' + r.settlingFrom + '.'}
+            {r.allFinal ? (
+              'Every sale this month is final.'
+            ) : (
+              <>
+                <span className="a-amount -settling">
+                  <Money v={r.settling} />
+                </span>
+                {' still settling from clicks since ' + r.settlingFrom + '.'}
+              </>
+            )}
           </p>
           <table className="m-email__bar" role="presentation">
             <tbody>
@@ -51,9 +61,9 @@ export function MonthlyReport({ r }: { r: MonthlyReportData }) {
           <table className="m-email__rows">
             <tbody>
               {r.places.map((p) => (
-                <tr key={p.placement}>
+                <tr key={p.placement ?? 'hidden'}>
                   <td>
-                    {PLACEMENT_NAME[p.placement]}
+                    {placementName(p.placement)}
                     <small>{count(p.clicks) + ' clicks'}</small>
                   </td>
                   <td>

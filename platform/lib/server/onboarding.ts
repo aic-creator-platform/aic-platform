@@ -8,6 +8,7 @@ import type { Tx } from '@/db/client';
 import { accounts, brandMembers, brands, campaignCreators, campaigns, creators, users } from '@/db/schema';
 import { freeCreatorSlug } from './applications';
 import { audit } from './audit';
+import { closedCampaign } from './campaign-invites';
 import { emitEvent } from './webhooks';
 import { getAuth, hashPassword } from './auth';
 import { db } from './db';
@@ -91,14 +92,23 @@ export async function createCreatorFromInvite(token: string, name: string, passw
     }
     let campaignName: string | null = null;
     if (inv.campaignId) {
-      await joinCampaign(tx, inv.campaignId, creator.id, creator.slug);
       const [c] = await tx
-        .select({ name: campaigns.name, brand: brands.name })
+        .select({
+          name: campaigns.name,
+          brand: brands.name,
+          status: campaigns.status,
+          endsOn: campaigns.endsOn,
+          brandArchivedAt: brands.archivedAt,
+        })
         .from(campaigns)
         .innerJoin(brands, eq(brands.id, campaigns.brandId))
         .where(eq(campaigns.id, inv.campaignId))
         .limit(1);
-      campaignName = c ? c.name + ' for ' + c.brand : null;
+      // a campaign that closed while the invite waited: they still get their account, just not the campaign
+      if (c && !closedCampaign(c)) {
+        await joinCampaign(tx, inv.campaignId, creator.id, creator.slug);
+        campaignName = c.name + ' for ' + c.brand;
+      }
     }
     await audit(
       tx,

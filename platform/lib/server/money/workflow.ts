@@ -30,6 +30,7 @@ import { auditMany } from './bulk';
 import { getMoneySettings, type MoneySettings } from './config';
 import {
   addDays,
+  ATTRIBUTION_DAYS,
   dayLabel,
   isRealDate,
   monthLabel,
@@ -369,6 +370,28 @@ export async function unapproveStatement(
 
 /* ---- lock ---- */
 
+/** A lock is for good, so the month's figures must be in: every brand on these statements needs a good Amazon sync from
+    after its last day's 14-day window closed. A brand whose connection was ended on purpose is past waiting for. */
+async function refuseStale(tx: Tx, month: string, rows: Row[]) {
+  const closed = addDays(parseMonth(month).last, ATTRIBUTION_DAYS + 1);
+  const brandIds = [...new Set(rows.map((r) => r.brandId))];
+  const stale = (await tx.execute(sql`
+    select b.name, to_char(a.last_good_sync_at, 'YYYY-MM-DD') as last_good
+    from amazon_connections a join brands b on b.id = a.brand_id
+    where a.brand_id = any(${uuidArray(brandIds)}) and a.status in ('connected', 'failed', 'expired')
+      and a.profile_id is not null and (a.last_good_sync_at is null or a.last_good_sync_at < ${closed}::date)
+    order by b.name`)) as unknown as { name: string; last_good: string | null }[];
+  if (!stale.length) return;
+  throw new ActionError(
+    stale.map((s) => s.name).join(', ') +
+      (stale[0].last_good
+        ? ' last had figures from Amazon on ' + dayLabel(stale[0].last_good)
+        : ' has never had figures from Amazon') +
+      `, so ${monthLabel(month)} may be missing sales. Get its sync working first (Sync), or disconnect Amazon Ads if it isn’t coming back.`,
+    'conflict',
+  );
+}
+
 /** Locks approved statements whose month is ready to lock. One whose figures changed after it was approved (Amazon
     restated its sales) is refused: send it back to review, check it, approve it again. A negative statement locks
     at $0 and its balance is carried forward. */
@@ -396,6 +419,7 @@ export async function lockStatements(
       if (!win.lockReady) {
         throw new ActionError(`${monthLabel(month)} is ready to lock after ${dayLabel(win.lockAfter)}.`, 'conflict');
       }
+      await refuseStale(tx, month, monthRows);
       const fresh = await workOutFigures(
         tx,
         win,

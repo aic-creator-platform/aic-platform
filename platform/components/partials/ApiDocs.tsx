@@ -280,7 +280,9 @@ export function ApiDocs({ baseUrl, keysHref, events }: { baseUrl: string; keysHr
             <p>
               Each row is keyed by its group: day, placement, creatorId with creatorName, or campaignId with
               campaignName. salesCents is the linked product&apos;s sales; totalSalesCents adds the brand&apos;s other
-              products bought in the same visit.
+              products bought in the same visit. Amazon shows a link&apos;s own figures once it has 10 clicks; until
+              then they are counted in a row whose placement (or creatorId) is null, so the rows always add up to your
+              dashboard&apos;s totals.
             </p>
           )}
         </Section>

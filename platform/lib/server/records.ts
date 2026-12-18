@@ -2,7 +2,8 @@
    A new brand comes with an invite for its first brand user (they set a password, then connect Amazon Ads).
    A campaign gets its Amazon aa_campaignid here, unique for the brand, so every creator link made later carries it. */
 import 'server-only';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
+import type { Tx } from '@/db/client';
 import { brands, campaigns, users, accessRequests, trackingLinks } from '@/db/schema';
 import { slugify } from './applications';
 import { audit } from './audit';
@@ -49,9 +50,15 @@ export async function addBrand(
     const taken = await tx.select({ id: users.id }).from(users).where(eq(users.email, v.userEmail)).limit(1);
     if (taken.length)
       throw new ActionError(
-        'That email already has an account. Invite them from the brand’s Team instead.',
+        'That email already has an account. Add the brand with another contact, then add them from its Team.',
         'conflict',
       );
+    const [same] = await tx
+      .select({ id: brands.id })
+      .from(brands)
+      .where(and(sql`lower(${brands.name}) = ${v.name.trim().toLowerCase()}`, isNull(brands.archivedAt)))
+      .limit(1);
+    if (same) throw new ActionError('There’s already a brand called ' + v.name + '.', 'conflict');
     let slug = slugify(v.name);
     const clash = (await tx.execute(
       sql`select slug from brands where slug = ${slug} or slug like ${slug + '-%'}`,
@@ -110,6 +117,23 @@ export function parseProduct(input: string): string {
   return m[1].toUpperCase();
 }
 
+/** a brand's campaigns are told apart by name on its screens, so no two open ones share it */
+async function refuseSameName(tx: Tx, brandId: string, name: string, except?: string) {
+  const [same] = await tx
+    .select({ id: campaigns.id })
+    .from(campaigns)
+    .where(
+      and(
+        eq(campaigns.brandId, brandId),
+        sql`lower(${campaigns.name}) = ${name.trim().toLowerCase()}`,
+        ne(campaigns.status, 'archived'),
+        except ? ne(campaigns.id, except) : undefined,
+      ),
+    )
+    .limit(1);
+  if (same) throw new ActionError('This brand already has a campaign called ' + name.trim() + '.', 'conflict');
+}
+
 export async function createCampaign(
   actor: Viewer,
   v: { brand: string; name: string; product: string; startsOn: string; endsOn?: string },
@@ -124,6 +148,7 @@ export async function createCampaign(
       .from(brands)
       .where(eq(brands.id, brand.id))
       .limit(1);
+    await refuseSameName(tx, brand.id, v.name);
     let slug = slugify(v.name);
     const clash = await tx
       .select({ slug: campaigns.slug })
@@ -339,7 +364,7 @@ export async function setCampaignState(
         ? { endsOn: c.endsOn && c.endsOn < today ? c.endsOn : today < c.startsOn ? c.startsOn : today }
         : state === 'archive'
           ? { status: 'archived' as const }
-          : { status: 'active' as const, endsOn: c.endsOn && c.endsOn < today ? null : c.endsOn };
+          : { status: 'active' as const, endsOn: c.endsOn && c.endsOn <= today ? null : c.endsOn };
     await tx
       .update(campaigns)
       .set({ ...set, updatedAt: new Date() })

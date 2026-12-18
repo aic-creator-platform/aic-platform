@@ -7,7 +7,7 @@ import 'server-only';
 import { moneyText } from '@/lib/format';
 import type { MonthlyReportData, WeeklyReportData } from '@/lib/types';
 import { escapeHtml, type Email } from '../email';
-import { PLACE_NAMES } from './data';
+import { placementName } from '@/lib/placements';
 import { daysPhrase } from './periods';
 
 const C = {
@@ -135,7 +135,7 @@ export function weeklyReportEmail(to: string, r: WeeklyReportData, links: Report
     sub('By placement'),
     rows(
       r.places.map((x) => ({
-        left: e(PLACE_NAMES[x.placement]),
+        left: e(placementName(x.placement)),
         leftSmall: e(count(x.clicks) + ' clicks'),
         right: e(moneyText(x.sales)),
       })),
@@ -159,7 +159,7 @@ export function weeklyReportEmail(to: string, r: WeeklyReportData, links: Report
       '.',
     'By placement:\n' +
       r.places
-        .map((x) => '- ' + PLACE_NAMES[x.placement] + ': ' + moneyText(x.sales) + ' (' + count(x.clicks) + ' clicks)')
+        .map((x) => '- ' + placementName(x.placement) + ': ' + moneyText(x.sales) + ' (' + count(x.clicks) + ' clicks)')
         .join('\n'),
     'Top creator this week: ' +
       (r.top.name ? r.top.name + ', ' + moneyText(r.top.sales) : 'no creator sales this week'),
@@ -181,8 +181,8 @@ export function weeklyReportEmail(to: string, r: WeeklyReportData, links: Report
 
 export function monthlyReportEmail(to: string, r: MonthlyReportData, links: ReportLinks): Email {
   const subject = oneLine(r.brand + ', ' + r.month + ': ' + moneyText(r.final) + ' in final sales from creators');
-  const settlingLine = r.settling ? ' still settling from clicks since ' + r.settlingFrom + '.' : '';
-  const preheader = r.settling ? 'Plus ' + moneyText(r.settling) + settlingLine : 'Every sale this month is final.';
+  const settlingLine = r.allFinal ? '' : ' still settling from clicks since ' + r.settlingFrom + '.';
+  const preheader = r.allFinal ? 'Every sale this month is final.' : 'Plus ' + moneyText(r.settling) + settlingLine;
   const body = [
     p(`margin-top:16px;color:${C.text2};font-size:14px;line-height:20px`, e('Final sales from creators, ' + r.month)),
     p(
@@ -191,13 +191,13 @@ export function monthlyReportEmail(to: string, r: MonthlyReportData, links: Repo
     ),
     p(
       `margin-top:8px;color:${C.text2};font-size:14px;line-height:22px`,
-      r.settling ? settlingAmount(moneyText(r.settling)) + e(settlingLine) : e('Every sale this month is final.'),
+      r.allFinal ? e('Every sale this month is final.') : settlingAmount(moneyText(r.settling)) + e(settlingLine),
     ),
     windowBar(),
     sub('By placement'),
     rows(
       r.places.map((x) => ({
-        left: e(PLACE_NAMES[x.placement]),
+        left: e(placementName(x.placement)),
         leftSmall: e(count(x.clicks) + ' clicks'),
         right: e(moneyText(x.sales)),
         rightSmall: x.settling ? settlingAmount('+' + wholeDollars(x.settling)) + ' settling' : undefined,
@@ -211,13 +211,13 @@ export function monthlyReportEmail(to: string, r: MonthlyReportData, links: Repo
   const text = [
     r.brand + ', ' + r.month,
     'Final sales from creators: ' + moneyText(r.final),
-    r.settling ? moneyText(r.settling) + settlingLine : 'Every sale this month is final.',
+    r.allFinal ? 'Every sale this month is final.' : moneyText(r.settling) + settlingLine,
     'By placement:\n' +
       r.places
         .map(
           (x) =>
             '- ' +
-            PLACE_NAMES[x.placement] +
+            placementName(x.placement) +
             ': ' +
             moneyText(x.sales) +
             (x.settling ? ' plus ' + wholeDollars(x.settling) + ' settling' : '') +

@@ -66,12 +66,20 @@ describe.skipIf(!hasDb)('saving commission rules', () => {
 
   it('saves a creator’s retainer with their rates', async () => {
     const r = await saveCommissionRule(creatorFields(['10', '8', '6'], '500.00'));
-    expect(r).toEqual({ ok: true });
+    expect(r).toEqual({ ok: true, until: null });
     expect(await creatorRule()).toMatchObject({ retainerCents: 50_000, rateManychatBps: 1000 });
   });
 
   it('saves a retainer typed with a dollar sign and commas', async () => {
-    expect(await saveCommissionRule(creatorFields(['10', '8', '6'], '$1,250'))).toEqual({ ok: true });
+    expect(await saveCommissionRule(creatorFields(['10', '8', '6'], '$1,250'))).toMatchObject({ ok: true });
     expect((await creatorRule()).retainerCents).toBe(125_000);
+  });
+
+  it('saves rates that start in the future (it failed with “not a day range”)', async () => {
+    const next = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+    const f = { ...creatorFields(['150', '150', '150'], '0'), effective_from: next };
+    expect(await saveCommissionRule(f)).toEqual({ ok: true, until: null });
+    // and today's rates say until when they hold
+    expect(await saveCommissionRule(creatorFields(['12', '8', '6'], '0'))).toEqual({ ok: true, until: next });
   });
 });

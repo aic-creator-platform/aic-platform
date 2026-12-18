@@ -14,22 +14,13 @@ import { activeBrandId, assertBrand, canSeeBrand, getViewer, requireActor, type 
    any brand. Figures come from link_daily_metrics (per link and placement) and all_daily_metrics (totals by brand,
    campaign or creator, which also count what Amazon reports only as a campaign or creator total); a day is final
    once day + 14 < today (UTC), the rest is still settling. Money is cents in the database and dollars in the display shapes. */
-import {
-  CLICKS,
-  SALES,
-  SALES_P,
-  FINAL_DAYS,
-  OVERVIEW_SERIES,
-  OVERVIEW_PLACES,
-  OVERVIEW_CREATORS,
-  OVERVIEW_LAST_WEEK,
-  OVERVIEW_AOV,
-} from './standins';
+import { CLICKS, SALES, SALES_P, FINAL_DAYS, OVERVIEW_SERIES, OVERVIEW_PLACES, OVERVIEW_CREATORS } from './standins';
 import { dayNames } from '@/lib/format';
 import { getFormWeeks } from './public';
 import { ROUTES, STANDIN } from '@/lib/routes';
 import { PLACE_KEYS } from '@/lib/overview';
-import { PLACEMENT_ORDER } from '@/lib/placements';
+import { CHOSEN_PLACEMENTS, HIDDEN_LINKS_NAME, HIDDEN_LINKS_WHY, PLACEMENT_ORDER } from '@/lib/placements';
+import { compareSpan, daysBetween, presetSpan, spanText, type CompareMode, type Span } from '@/lib/range';
 import type {
   ApiKey,
   BrandInvite,
@@ -120,7 +111,7 @@ const PLACE_KEY: Record<PlacementKind, PlaceKey> = {
   'link-in-bio': 'lib',
   'facebook-bio-button': 'fb',
 };
-const KIND_OF: Record<PlaceKey, PlacementKind> = {
+const KIND_OF: Record<Exclude<PlaceKey, 'hid'>, PlacementKind> = {
   mc: 'manychat',
   mcg: 'manychat-growth',
   lib: 'link-in-bio',
@@ -131,12 +122,11 @@ const int = (v: number) => Math.round(v).toLocaleString('en-US');
 const dollars = (c: number) => Math.round(c) / 100;
 const perClick = (salesCents: number, clicks: number) => cents(clicks ? Math.round(salesCents / clicks) : 0);
 const placeList = (ps: Set<PlacementKind>) =>
-  ps.size === 3
-    ? 'all three'
+  CHOSEN_PLACEMENTS.every((p) => ps.has(p))
+    ? 'all three' + (ps.has('manychat-growth') ? ', ' + PLACEMENT_NAME['manychat-growth'] : '')
     : PLACES.filter((p) => ps.has(p))
         .map((p) => PLACEMENT_NAME[p])
         .join(', ');
-const shownUrl = (url: string) => url.replace(/^https?:\/\/(www\.)?/, '');
 const handleOf = (h: string | null, slug: string) => (h ? h.replace(/^@/, '') : slug);
 /** "Dec 31", or "Not set" for an open-ended campaign */
 const endLabel = (d: string | null) => (d ? shortDate(d) : 'Not set');
@@ -336,6 +326,49 @@ async function unsplitFigures(
   return [...out.values()];
 }
 
+/** What a list of creators can't show on any row: clicks and sales Amazon reports only for the campaign, since it
+    names a creator's own figures from 10 clicks. One sentence under the table, so its rows and the total agree. */
+function notSplitNote(extra: UnsplitFig[]): string | undefined {
+  const none = extra.filter((u) => u.creatorId === null);
+  const clicks = none.reduce((a, u) => a + u.clicks, 0);
+  const sales = none.reduce((a, u) => a + u.fin + u.settling, 0);
+  if (!clicks && !sales) return undefined;
+  return (
+    'Not on any creator’s row yet: ' +
+    int(clicks) +
+    (clicks === 1 ? ' click' : ' clicks') +
+    (sales ? ' and ' + cents(sales) + ' in sales' : '') +
+    '. Amazon shows a creator’s own figures once they have 10 clicks.'
+  );
+}
+
+/** the figures no placement holds: every row Amazon reports for a creator or campaign but not for one link */
+function hiddenTotal(extra: UnsplitFig[]): UnsplitFig | null {
+  const t = extra.reduce(
+    (a, u) => ({
+      ...a,
+      clicks: a.clicks + u.clicks,
+      finClicks: a.finClicks + u.finClicks,
+      setClicks: a.setClicks + u.setClicks,
+      purchases: a.purchases + u.purchases,
+      fin: a.fin + u.fin,
+      settling: a.settling + u.settling,
+    }),
+    {
+      campaignId: '',
+      creatorId: null,
+      clicks: 0,
+      finClicks: 0,
+      setClicks: 0,
+      purchases: 0,
+      fin: 0,
+      settling: 0,
+      weeks: [],
+    } as UnsplitFig,
+  );
+  return t.clicks || t.fin || t.settling ? t : null;
+}
+
 /** adds the unsplit figures to grouped links, matched by `keyOf` (null: belongs to no group) */
 function withUnsplit<G extends ReturnType<typeof groupLinks>[number]>(
   groups: G[],
@@ -522,28 +555,42 @@ const METRICS: Metric[] = ['clicks', 'dpv', 'atc', 'purchases', 'units', 'sales'
 /** The overview illustration Home and brand onboarding show: fixed stand-in figures. */
 export async function getShowcaseOverview(): Promise<BrandOverviewData> {
   const s = OVERVIEW_SERIES;
+  const span = presetSpan('last30');
   return {
     brandId: 'haverly-skin',
+    span,
+    sinceEnd: 1,
+    compare: 'previous',
+    compareDates: spanText(compareSpan(span, 'previous')!),
     finalDays: FINAL_DAYS,
     days: dayNames(30),
     series: { clicks: CLICKS, dpv: s.dpv, atc: s.atc, purchases: s.purchases, units: s.units, sales: SALES },
     projected: { dpv: s.dpvP, atc: s.atcP, purchases: s.purchasesP, units: s.unitsP, sales: SALES_P },
     placements: OVERVIEW_PLACES,
     creators: OVERVIEW_CREATORS,
-    lastWeek: OVERVIEW_LAST_WEEK,
-    aov: OVERVIEW_AOV,
     imageBase: '/images/creators/',
-    creatorHref: ROUTES.brandCreators + '#',
+    creatorHref: ROUTES.brandCreators + '?creator=',
     csvName: 'haverly-skin-overview-',
-    change30: { clicks: 12, dpv: 9, atc: 4, purchases: -2, units: 3, sales: 7 },
+    change: { clicks: 12, dpv: 9, atc: 4, purchases: -2, units: 3, sales: 7 },
     creatorCount: 38,
     formWeeks: await getFormWeeks(),
   };
 }
 
-/** Overview: the last 30 days by day for each funnel metric (final, then settling with an estimate of where each
-    settling day ends up), sales by placement, and the top creators with their weekly form. */
-export async function getBrandOverview(brandRef: string, campaignSlug?: string): Promise<BrandOverviewData> {
+/** what the overview shows: the days (default: the 30 to yesterday), the comparison, and one campaign or all */
+export interface OverviewQuery {
+  campaign?: string;
+  span?: Span;
+  compare?: CompareMode;
+}
+
+const CREATORS_SHOWN = 8;
+
+/** Overview: the chosen days, each figure read from the stored rows for exactly those days: each funnel metric by day
+    (final, then settling with an estimate of where each settling day ends up), sales by placement, and the top
+    creators with their weekly form. Figures Amazon hasn't put on one link yet (links under 10 clicks) are the 'hid'
+    placement, so placements and creators add up to the headline. */
+export async function getBrandOverview(brandRef: string, q: OverviewQuery = {}): Promise<BrandOverviewData> {
   if (await showcaseFor(brandRef)) return getShowcaseOverview();
   const { b } = await brandFor(brandRef);
   // the campaign filter (?campaign=<slug>): one campaign's figures, or every campaign's
@@ -553,178 +600,236 @@ export async function getBrandOverview(brandRef: string, campaignSlug?: string):
     slug: string;
     name: string;
   }[];
-  const camp = campaignSlug ? (camps.find((c) => c.slug === campaignSlug) ?? null) : null;
+  const camp = q.campaign ? (camps.find((c) => c.slug === q.campaign) ?? null) : null;
   const inCamp = (col: SQL) => (camp ? sql`and ${col} = ${camp.id}` : sql``);
   const today = todayIso();
   const cut = finalCutoff(today);
   const fw = formWeekStarts(today);
-  const days = Array.from({ length: 30 }, (_x, i) => addDays(today, i - 30));
-  const prevDays = Array.from({ length: 30 }, (_x, i) => addDays(today, i - 60));
-  const from = [prevDays[0], fw.from].sort()[0];
-  const rankFrom = addDays(days[0], -7);
-  const rankTo = addDays(days[29], -7);
+  const { start, end } = q.span ?? presetSpan('last30', addDays(today, -1));
+  const mode = q.compare ?? 'previous';
+  const vs = compareSpan({ start, end }, mode);
+  const days = Array.from({ length: daysBetween(start, end) + 1 }, (_x, i) => addDays(start, i));
+  const finalDays = days.filter((d) => d <= cut).length;
+  /* the final days the estimate learns from: the latest 16, whatever range is shown */
+  const learnFrom = addDays(today, -30);
 
-  const [rows, people] = await Promise.all([
+  const least = [start, vs?.start ?? start, learnFrom].sort()[0];
+  const between = (a: string, z: string) => sql`m.day between ${a}::date and ${z}::date`;
+  const total = (col: SQL, when: SQL) => sql`coalesce(sum(${col}) filter (where ${when}), 0)::float8`;
+  const inRange = between(start, end);
+  const isFinal = sql`m.day <= ${cut}::date`;
+  const isSettling = sql`m.day > ${cut}::date`;
+  /* the same number of days, ending a week earlier, with what was final then: for the Move column */
+  const then = between(addDays(start, -7), addDays(end, -7));
+  const finalThen = sql`m.day <= ${addDays(cut, -7)}::date`;
+  const groupsFrom = [addDays(start, -7), fw.from].sort()[0];
+
+  const [dayRows, groupRows, people] = await Promise.all([
     db().execute(sql`
-      select m.creator_id, m.placement, to_char(m.day, 'YYYY-MM-DD') as day,
+      select to_char(m.day, 'YYYY-MM-DD') as day,
         sum(m.clicks)::int as clicks, sum(m.detail_page_views)::int as dpv, sum(m.add_to_carts)::int as atc,
         sum(m.purchases)::int as purchases, sum(m.units_sold)::int as units, sum(m.sales_cents)::float8 as sales
       from all_daily_metrics m
-      where m.brand_id = ${b.id} and m.day >= ${from}::date and m.day < ${today}::date ${inCamp(sql`m.campaign_id`)}
-      group by m.creator_id, m.placement, m.day`) as unknown as Promise<Record<string, unknown>[]>,
+      where m.brand_id = ${b.id} and m.day >= ${least}::date and m.day < ${today}::date ${inCamp(sql`m.campaign_id`)}
+      group by m.day`) as unknown as Promise<Record<string, unknown>[]>,
+    db().execute(sql`
+      select m.creator_id, m.placement::text as placement,
+        ${total(sql`m.clicks`, inRange)} as clk,
+        ${total(sql`m.clicks`, sql`${inRange} and ${isSettling}`)} as set_clk,
+        ${total(sql`m.sales_cents`, sql`${inRange} and ${isFinal}`)} as fin,
+        ${total(sql`m.sales_cents`, sql`${inRange} and ${isSettling}`)} as rep,
+        ${total(sql`m.purchases`, sql`${inRange} and ${isFinal}`)} as buy_fin,
+        ${total(sql`m.purchases`, sql`${inRange} and ${isSettling}`)} as buy_rep,
+        ${total(sql`m.sales_cents`, sql`${then} and ${finalThen}`)} as then_fin,
+        ${total(sql`m.sales_cents`, then)} as then_all,
+        array[${sql.join(
+          fw.starts.map((s, k) =>
+            total(sql`m.sales_cents`, between(s, k === 6 ? fw.last : addDays(fw.starts[k + 1], -1))),
+          ),
+          sql`, `,
+        )}] as weeks
+      from all_daily_metrics m
+      where m.brand_id = ${b.id} and m.day >= ${groupsFrom}::date and m.day < ${today}::date ${inCamp(sql`m.campaign_id`)}
+      group by m.creator_id, m.placement`) as unknown as Promise<Record<string, unknown>[]>,
     db().execute(sql`
       select cr.id, cr.name, cr.handle, cr.slug, cr.photo_key, cc.status
       from campaign_creators cc join campaigns c on c.id = cc.campaign_id join creators cr on cr.id = cc.creator_id
       where c.brand_id = ${b.id} ${inCamp(sql`c.id`)}`) as unknown as Promise<Record<string, unknown>[]>,
   ]);
 
-  const idx = new Map(days.map((d, i) => [d, i]));
-  const prevIdx = new Map(prevDays.map((d, i) => [d, i]));
-  const finalDays = days.filter((d) => d <= cut).length;
-  const zero = () => new Array(30).fill(0) as number[];
-  const series = Object.fromEntries(METRICS.map((m) => [m, zero()])) as Record<Metric, number[]>;
-  const prev = Object.fromEntries(METRICS.map((m) => [m, zero()])) as Record<Metric, number[]>;
-
-  type Fig = { fin: number; rep: number; clk: number; setClk: number; rank: number; weeks: number[] };
-  const blank = (): Fig => ({ fin: 0, rep: 0, clk: 0, setClk: 0, rank: 0, weeks: new Array(7).fill(0) });
-  type PerPlace = Record<PlaceKey, Fig>;
-  const blanks = (): PerPlace => ({ mc: blank(), mcg: blank(), lib: blank(), fb: blank() });
-  const byPlace = new Map<string, Fig>(PLACE_KEYS.map((k) => [k, blank()]));
-  const byCreator = new Map<string, PerPlace>();
-
-  for (const r of rows) {
-    const day = String(r.day);
-    const v: Record<Metric, number> = {
-      clicks: n(r.clicks),
-      dpv: n(r.dpv),
-      atc: n(r.atc),
-      purchases: n(r.purchases),
-      units: n(r.units),
-      sales: n(r.sales),
-    };
-    const i = idx.get(day);
-    const p = prevIdx.get(day);
-    if (i !== undefined) METRICS.forEach((m) => (series[m][i] += v[m]));
-    if (p !== undefined) METRICS.forEach((m) => (prev[m][p] += v[m]));
-    // Amazon's campaign and creator totals beyond the links (links under 10 clicks): in the brand's figures only,
-    // since they belong to no placement
-    if (!r.placement) continue;
-    const key = PLACE_KEY[r.placement as PlacementKind];
-    const cid = String(r.creator_id);
-    const c = byCreator.get(cid) ?? blanks();
-    byCreator.set(cid, c);
-    for (const f of [byPlace.get(key)!, c[key]]) {
-      if (i !== undefined) {
-        f.clk += v.clicks;
-        if (day <= cut) f.fin += v.sales;
-        else {
-          f.rep += v.sales;
-          f.setClk += v.clicks;
-        }
-      }
-      if (day >= rankFrom && day <= rankTo) f.rank += v.sales;
-      const w = fw.starts.findIndex((s, k) => day >= s && (k === 6 || day < fw.starts[k + 1]));
-      if (w > -1 && day <= fw.last) f.weeks[w] += v.sales;
-    }
-  }
+  /* ---- by day ---- */
+  const byDay = new Map(dayRows.map((r) => [String(r.day), r]));
+  const on = (m: Metric, day: string) => n(byDay.get(day)?.[m]);
+  const series = Object.fromEntries(METRICS.map((m) => [m, days.map((d) => on(m, d))])) as Record<Metric, number[]>;
+  const sumOf = (arr: number[], a = 0, z = arr.length) => arr.slice(a, z).reduce((x, y) => x + y, 0);
 
   /* the estimate for each settling day: its clicks at the final days' rate per click, never under what Amazon has
      reported so far */
-  const finClicks = series.clicks.slice(0, finalDays).reduce((a, x) => a + x, 0);
+  const learnDays = Array.from({ length: daysBetween(learnFrom, cut) + 1 }, (_x, i) => addDays(learnFrom, i));
+  const learn = (m: Metric) => learnDays.reduce((a, d) => a + on(m, d), 0);
+  const learnClicks = learn('clicks');
   const projected = {} as BrandOverviewData['projected'];
   for (const m of ['dpv', 'atc', 'purchases', 'units', 'sales'] as const) {
-    const rate = finClicks ? series[m].slice(0, finalDays).reduce((a, x) => a + x, 0) / finClicks : 0;
+    const rate = learnClicks ? learn(m) / learnClicks : 0;
     projected[m] = series[m]
       .slice(finalDays)
       .map((rep, k) => Math.max(rep, Math.round(series.clicks[finalDays + k] * rate)));
   }
-  const repSettling = series.sales.slice(finalDays).reduce((a, x) => a + x, 0);
-  const projSettling = projected.sales.reduce((a, x) => a + x, 0);
-  const setClicks = series.clicks.slice(finalDays).reduce((a, x) => a + x, 0);
-  /* a placement's or creator's share of the uplift follows its share of the settling clicks */
-  const projOf = (f: Fig) => f.rep + (setClicks ? ((projSettling - repSettling) * f.setClk) / setClicks : 0);
+  const uplift = sumOf(projected.sales) - sumOf(series.sales, finalDays);
+  const setClicks = sumOf(series.clicks, finalDays);
 
-  // the growth link shows once a brand has one, so a brand without it isn't shown an empty row
-  const hasGrowth = byPlace.get('mcg')!.clk > 0 || byPlace.get('mcg')!.rank > 0 || byPlace.get('mcg')!.fin > 0;
-  const placements: OverviewPlacement[] = PLACE_KEYS.filter((id) => id !== 'mcg' || hasGrowth).map((id) => {
-    const f = byPlace.get(id)!;
-    return {
-      id,
-      name: PLACEMENT_NAME[KIND_OF[id]],
-      clicks: f.clk,
-      fin: dollars(f.fin),
-      rep: dollars(f.rep),
-      proj: dollars(projOf(f)),
-    };
+  /* the change on the comparison: clicks over every day; the rest over the final days only, against as many days */
+  const change = Object.fromEntries(
+    METRICS.map((m) => {
+      if (!vs) return [m, null];
+      const len = m === 'clicks' ? days.length : finalDays;
+      const was = Array.from({ length: Math.min(len, daysBetween(vs.start, vs.end) + 1) }, (_x, i) =>
+        on(m, addDays(vs.start, i)),
+      );
+      const before = sumOf(was);
+      const now = sumOf(series[m], 0, len);
+      return [m, len && before ? Math.round(((now - before) / before) * 100) : null];
+    }),
+  ) as BrandOverviewData['change'];
+
+  /* ---- by placement and creator ---- */
+  type Fig = {
+    clk: number;
+    setClk: number;
+    fin: number;
+    rep: number;
+    proj: number;
+    buyFin: number;
+    buyRep: number;
+    thenFin: number;
+    thenAll: number;
+    weeks: number[];
+  };
+  const blank = (): Fig => ({
+    clk: 0,
+    setClk: 0,
+    fin: 0,
+    rep: 0,
+    proj: 0,
+    buyFin: 0,
+    buyRep: 0,
+    thenFin: 0,
+    thenAll: 0,
+    weeks: new Array(7).fill(0),
   });
-
-  const info = new Map(people.map((p) => [String(p.id), p]));
-  const each = (c: PerPlace, f: (x: Fig) => number) => PLACE_KEYS.reduce((a, k) => a + f(c[k]), 0);
-  const total = (c: PerPlace, k: 'fin' | 'rank') => each(c, (x) => x[k] + (k === 'fin' ? x.rep : 0));
-  const top = [...byCreator.entries()]
-    .filter(([id, c]) => info.has(id) && (total(c, 'fin') > 0 || each(c, (x) => x.clk) > 0))
-    .sort((a, b2) => total(b2[1], 'fin') - total(a[1], 'fin'))
-    .slice(0, 8);
-  const creators: OverviewCreator[] = top.map(([id, c]) => {
-    const p = info.get(id)!;
-    const per = (f: (x: Fig) => number) => ({ mc: f(c.mc), mcg: f(c.mcg), lib: f(c.lib), fb: f(c.fb) });
-    const allWeeks = c.mc.weeks.map((_w, k) => each(c, (x) => x.weeks[k]));
-    return {
-      n: String(p.name),
-      h: handleOf(p.handle as string | null, String(p.slug)),
-      img: portrait((p.photo_key as string | null) ?? null),
-      fin: per((x) => dollars(x.fin)),
-      rep: per((x) => dollars(x.rep)),
-      proj: per((x) => dollars(projOf(x))),
-      clk: per((x) => x.clk),
-      form: {
-        all: formOf(allWeeks, fw.daysIn),
-        mc: formOf(c.mc.weeks, fw.daysIn),
-        mcg: formOf(c.mcg.weeks, fw.daysIn),
-        lib: formOf(c.lib.weeks, fw.daysIn),
-        fb: formOf(c.fb.weeks, fw.daysIn),
-      },
-    };
-  });
-
-  /* last week's position for each of this week's positions: the same creators ranked on the 30 days ending a week
-     ago */
-  const lastWeek = {} as BrandOverviewData['lastWeek'];
-  for (const place of ['all', ...PLACE_KEYS] as const) {
-    const now = (c: PerPlace) => (place === 'all' ? total(c, 'fin') : c[place].fin + c[place].rep);
-    const then = (c: PerPlace) => (place === 'all' ? total(c, 'rank') : c[place].rank);
-    const nowOrder = top.map((_t, i) => i).sort((a, b2) => now(top[b2][1]) - now(top[a][1]));
-    const thenOrder = top.map((_t, i) => i).sort((a, b2) => then(top[b2][1]) - then(top[a][1]));
-    lastWeek[place] = nowOrder.map((ci) => thenOrder.indexOf(ci));
+  type PerPlace = Record<PlaceKey, Fig>;
+  const blanks = () => Object.fromEntries(PLACE_KEYS.map((k) => [k, blank()])) as PerPlace;
+  const byPlace = blanks();
+  const byCreator = new Map<string, PerPlace>();
+  for (const r of groupRows) {
+    const key: PlaceKey = r.placement ? PLACE_KEY[r.placement as PlacementKind] : 'hid';
+    const into = [byPlace[key]];
+    if (r.creator_id) {
+      const cid = String(r.creator_id);
+      const c = byCreator.get(cid) ?? blanks();
+      byCreator.set(cid, c);
+      into.push(c[key]);
+    }
+    const rep = n(r.rep);
+    // a placement's or creator's share of the uplift follows its share of the settling clicks
+    const proj = rep + (setClicks ? (uplift * n(r.set_clk)) / setClicks : 0);
+    for (const f of into) {
+      f.clk += n(r.clk);
+      f.setClk += n(r.set_clk);
+      f.fin += n(r.fin);
+      f.rep += rep;
+      f.proj += proj;
+      f.buyFin += n(r.buy_fin);
+      f.buyRep += n(r.buy_rep);
+      f.thenFin += n(r.then_fin);
+      f.thenAll += n(r.then_all);
+      ((r.weeks as unknown[]) ?? []).forEach((w, k) => (f.weeks[k] += n(w)));
+    }
   }
 
-  const sumOf = (arr: number[], a = 0, z = arr.length) => arr.slice(a, z).reduce((x, y) => x + y, 0);
-  const pct = (now: number, before: number) => (before ? Math.round(((now - before) / before) * 100) : 0);
-  const change30 = Object.fromEntries(
-    METRICS.map((m) => [
-      m,
-      m === 'clicks'
-        ? pct(sumOf(series.clicks), sumOf(prev.clicks))
-        : pct(sumOf(series[m], 0, finalDays), sumOf(prev[m], 0, finalDays)),
-    ]),
-  ) as BrandOverviewData['change30'];
-  const purchases = sumOf(series.purchases);
-  const salesCents = sumOf(series.sales);
+  // the growth link and the links under 10 clicks show once there is something on them, so a brand without any isn't
+  // shown an empty row
+  const some = (f: Fig) => f.clk > 0 || f.fin !== 0 || f.rep !== 0;
+  const placements: OverviewPlacement[] = PLACE_KEYS.filter(
+    (k) => (k !== 'mcg' && k !== 'hid') || some(byPlace[k]),
+  ).map((id) => {
+    const f = byPlace[id];
+    return {
+      id,
+      name: id === 'hid' ? HIDDEN_LINKS_NAME : PLACEMENT_NAME[KIND_OF[id]],
+      clicks: f.clk,
+      finClicks: f.clk - f.setClk,
+      fin: dollars(f.fin),
+      rep: dollars(f.rep),
+      proj: dollars(f.proj),
+    };
+  });
+
+  /* every creator who could be in the first eight for any view and placement: the board ranks them itself */
+  const info = new Map(people.map((p) => [String(p.id), p]));
+  const each = (c: PerPlace, f: (x: Fig) => number) => PLACE_KEYS.reduce((a, k) => a + f(c[k]), 0);
+  const known = [...byCreator.entries()].filter(([id, c]) => info.has(id) && PLACE_KEYS.some((k) => some(c[k])));
+  const shown = new Set<string>();
+  const orders: ((x: Fig) => number)[] = [(x) => x.fin, (x) => x.fin + x.rep, (x) => x.fin + x.proj];
+  for (const place of ['all', ...PLACE_KEYS.filter((k) => k !== 'hid')] as const) {
+    for (const f of orders) {
+      const value = (c: PerPlace) => (place === 'all' ? each(c, f) : f(c[place]));
+      const clicks = (c: PerPlace) => (place === 'all' ? each(c, (x) => x.clk) : c[place].clk);
+      [...known]
+        .sort((x, y) => value(y[1]) - value(x[1]) || clicks(y[1]) - clicks(x[1]))
+        .slice(0, CREATORS_SHOWN)
+        .forEach(([id]) => shown.add(id));
+    }
+  }
+  const creators: OverviewCreator[] = known
+    .filter(([id]) => shown.has(id))
+    .sort((x, y) => each(y[1], (f) => f.fin + f.rep) - each(x[1], (f) => f.fin + f.rep))
+    .map(([id, c]) => {
+      const p = info.get(id)!;
+      const per = (f: (x: Fig) => number) =>
+        Object.fromEntries(PLACE_KEYS.map((k) => [k, f(c[k])])) as Record<PlaceKey, number>;
+      const form = Object.fromEntries(PLACE_KEYS.map((k) => [k, formOf(c[k].weeks, fw.daysIn)])) as Record<
+        PlaceKey,
+        number[]
+      >;
+      return {
+        n: String(p.name),
+        h: handleOf(p.handle as string | null, String(p.slug)),
+        img: portrait((p.photo_key as string | null) ?? null),
+        fin: per((x) => dollars(x.fin)),
+        rep: per((x) => dollars(x.rep)),
+        proj: per((x) => dollars(x.proj)),
+        clk: per((x) => x.clk),
+        buyFin: per((x) => x.buyFin),
+        buyRep: per((x) => x.buyRep),
+        thenFin: per((x) => dollars(x.thenFin)),
+        thenAll: per((x) => dollars(x.thenAll)),
+        form: {
+          ...form,
+          all: formOf(
+            c.mc.weeks.map((_w, k) => each(c, (x) => x.weeks[k])),
+            fw.daysIn,
+          ),
+        },
+      };
+    });
 
   return {
     brandId: b.id,
+    span: { start, end },
+    sinceEnd: daysBetween(end, today),
+    compare: mode,
+    compareDates: vs ? spanText(vs) : '',
     finalDays,
     days: days.map((d) => shortDate(d)),
     series: { ...series, sales: series.sales.map(dollars) },
     projected: { ...projected, sales: projected.sales.map(dollars) },
     placements,
     creators,
-    lastWeek,
-    aov: purchases ? dollars(salesCents) / purchases : 1,
     imageBase: '/images/creators/',
-    creatorHref: ROUTES.brandCreators + '#',
+    creatorHref: ROUTES.brandCreators + '?creator=',
     csvName: b.slug + '-overview-',
-    change30,
+    change,
     creatorCount: new Set(people.filter((p) => p.status === 'active').map((p) => String(p.id))).size,
     campaigns: camps.map((c) => ({ slug: c.slug, name: c.name })),
     campaign: camp?.slug ?? null,
@@ -891,10 +996,10 @@ export async function listCampaignCreators(campaignId: CampaignId): Promise<Tabl
   const [links, enrolled, extra] = await Promise.all([
     linkFigures(c.brandId, { campaignId: c.id }),
     db().execute(sql`
-      select cr.id, cr.name, cr.handle, cr.slug,
+      select cr.id, cr.name, cr.handle, cr.slug, cc.status,
         coalesce((select array_agg(p.placement::text) from creator_placements p where p.creator_id = cr.id), '{}') as placements
       from campaign_creators cc join creators cr on cr.id = cc.creator_id
-      where cc.campaign_id = ${c.id} and cc.status = 'active'
+      where cc.campaign_id = ${c.id} and cc.status in ('active', 'removed')
       order by cr.name`) as unknown as Promise<Record<string, unknown>[]>,
     unsplitFigures(c.brandId, { campaignId: c.id }),
   ]);
@@ -906,7 +1011,10 @@ export async function listCampaignCreators(campaignId: CampaignId): Promise<Tabl
     (u) => u.creatorId,
   ).sort((a, b) => b.fin + b.settling - (a.fin + a.settling));
   const seen = new Set(groups.map((g) => g.first.creatorId));
+  // someone taken off it keeps their row while they have figures here, marked as removed
+  const off = new Set(enrolled.filter((r) => r.status === 'removed').map((r) => String(r.id)));
   return {
+    note: notSplitNote(extra),
     // Id and Campaign id: hidden, for the admin's Remove from campaign
     head: [
       'Creator',
@@ -919,6 +1027,7 @@ export async function listCampaignCreators(campaignId: CampaignId): Promise<Tabl
       'Form',
       'Id',
       'Campaign id',
+      'Status',
     ],
     rows: groups
       .map((g) => [
@@ -932,10 +1041,11 @@ export async function listCampaignCreators(campaignId: CampaignId): Promise<Tabl
         formText(formOf(g.weeks, daysIn)),
         g.first.creatorId,
         c.id,
+        off.has(g.first.creatorId) ? 'Removed' : 'On it',
       ])
       .concat(
         enrolled
-          .filter((r) => !seen.has(String(r.id)))
+          .filter((r) => !seen.has(String(r.id)) && r.status === 'active')
           .map((r) => [
             String(r.name),
             '@' + handleOf(r.handle as string | null, String(r.slug)),
@@ -947,6 +1057,7 @@ export async function listCampaignCreators(campaignId: CampaignId): Promise<Tabl
             formText(formOf(new Array(daysIn.length).fill(0), daysIn)),
             String(r.id),
             c.id,
+            'On it',
           ]),
       ),
   };
@@ -955,21 +1066,27 @@ export async function listCampaignCreators(campaignId: CampaignId): Promise<Tabl
 /** One campaign's placements tab, to date. Sales per click counts final sales over final days' clicks. */
 export async function listCampaignPlacements(campaignId: CampaignId): Promise<TableData> {
   const c = await campaignFor(campaignId);
-  const groups = groupLinks(await linkFigures(c.brandId, { campaignId: c.id }), (l) => l.placement);
-  const by = new Map(groups.map((g) => [g.first.placement, g]));
+  const [links, extra] = await Promise.all([
+    linkFigures(c.brandId, { campaignId: c.id }),
+    unsplitFigures(c.brandId, { campaignId: c.id }),
+  ]);
+  const by = new Map(groupLinks(links, (l) => l.placement).map((g) => [g.first.placement, g]));
+  const hidden = hiddenTotal(extra);
+  const row = (name: string, g: Pick<UnsplitFig, 'clicks' | 'finClicks' | 'purchases' | 'fin' | 'settling'>) => [
+    name,
+    int(g.clicks),
+    int(g.purchases),
+    cents(g.fin),
+    cents(g.settling),
+    perClick(g.fin, g.finClicks),
+  ];
   return {
     head: ['Placement', 'Clicks', 'Purchases', 'Final sales', 'Settling', 'Sales per click'],
-    rows: PLACES.filter((p) => by.has(p)).map((p) => {
-      const g = by.get(p)!;
-      return [
-        PLACEMENT_NAME[p],
-        int(g.clicks),
-        int(g.purchases),
-        cents(g.fin),
-        cents(g.settling),
-        perClick(g.fin, g.finClicks),
-      ];
-    }),
+    rows: [
+      ...PLACES.filter((p) => by.has(p)).map((p) => row(PLACEMENT_NAME[p], by.get(p)!)),
+      ...(hidden ? [row(HIDDEN_LINKS_NAME, hidden)] : []),
+    ],
+    note: hidden ? HIDDEN_LINKS_WHY : undefined,
   };
 }
 
@@ -982,7 +1099,7 @@ export async function listCampaignLinks(campaignId: CampaignId, _page = 1): Prom
     rows: links.map((l) => [
       l.creator,
       PLACEMENT_NAME[l.placement],
-      shownUrl(l.url),
+      l.url,
       int(l.clicks),
       int(l.purchases),
       cents(l.fin),
@@ -1020,7 +1137,7 @@ export async function listBrandCreators(brandRef: string, page = 1): Promise<Tab
   /* creators on a campaign without a link yet still belong on the list, at zero */
   const waiting = new Map<
     string,
-    { name: string; handle: string; campaigns: Set<string>; places: Set<PlacementKind> }
+    { name: string; handle: string; slug: string; campaigns: Set<string>; places: Set<PlacementKind> }
   >();
   for (const r of enrolled) {
     const id = String(r.id);
@@ -1028,6 +1145,7 @@ export async function listBrandCreators(brandRef: string, page = 1): Promise<Tab
     const w = waiting.get(id) ?? {
       name: String(r.name),
       handle: handleOf(r.handle as string | null, String(r.slug)),
+      slug: String(r.slug),
       campaigns: new Set<string>(),
       places: new Set(r.placements as PlacementKind[]),
     };
@@ -1046,6 +1164,7 @@ export async function listBrandCreators(brandRef: string, page = 1): Promise<Tab
       cents(g.fin),
       cents(g.settling),
       formText(formOf(g.weeks, daysIn)),
+      g.first.slug,
     ])
     .concat(
       [...waiting.values()].map((w) => [
@@ -1058,9 +1177,11 @@ export async function listBrandCreators(brandRef: string, page = 1): Promise<Tab
         cents(0),
         cents(0),
         formText([0, 0, 0, 0, 0, 0]),
+        w.slug,
       ]),
     );
   return {
+    note: notSplitNote(extra),
     head: [
       '#',
       'Creator',
@@ -1072,19 +1193,21 @@ export async function listBrandCreators(brandRef: string, page = 1): Promise<Tab
       'Final sales',
       'Settling',
       'Form',
+      'Slug',
     ],
     rows: rows.map((r, i) => [String(i + 1), ...r]),
   };
 }
 
-/** Placements compared across the brand's campaigns, last 30 days: final figures, plus what is still settling. */
+/** Placements compared across the brand's campaigns, last 30 days: final figures, plus what is still settling. Ends
+    with the links Amazon still hides (under 10 clicks), when there are any. */
 export async function listPlacementTotals(brandRef: string): Promise<TableData> {
   const { b } = await brandFor(brandRef);
   const today = todayIso();
   const cut = finalCutoff(today);
   const from = addDays(today, -30);
   const rows = (await db().execute(sql`
-    select l.placement,
+    select m.placement,
       coalesce(sum(m.clicks), 0)::int as clicks,
       coalesce(sum(m.clicks) filter (where m.day <= ${cut}::date), 0)::int as fin_clicks,
       ${sql.join(
@@ -1096,11 +1219,10 @@ export async function listPlacementTotals(brandRef: string): Promise<TableData> 
         ),
         sql`, `,
       )}
-    from tracking_links l
-    join link_daily_metrics m on m.link_id = l.id and m.day >= ${from}::date and m.day < ${today}::date
-    where l.brand_id = ${b.id}
-    group by l.placement`)) as unknown as Record<string, unknown>[];
-  const by = new Map(rows.map((r) => [r.placement as PlacementKind, r]));
+    from all_daily_metrics m
+    where m.brand_id = ${b.id} and m.day >= ${from}::date and m.day < ${today}::date
+    group by m.placement`)) as unknown as Record<string, unknown>[];
+  const by = new Map(rows.map((r) => [(r.placement as PlacementKind | null) ?? null, r]));
   const withSettling = (fin: number, set: number, money = false) =>
     (money ? cents(fin) : int(fin)) + (set ? ', +' + (money ? '$' + int(set / 100) : int(set)) + ' settling' : '');
   return {
@@ -1114,20 +1236,23 @@ export async function listPlacementTotals(brandRef: string): Promise<TableData> 
       'Final sales',
       'Sales per click',
     ],
-    rows: PLACES.filter((p) => by.has(p)).map((p) => {
-      const r = by.get(p)!;
-      const f = (col: string) => withSettling(n(r[col + '_fin']), n(r[col + '_set']));
-      return [
-        PLACEMENT_NAME[p],
-        int(n(r.clicks)),
-        f('detail_page_views'),
-        f('add_to_carts'),
-        f('purchases'),
-        f('units_sold'),
-        withSettling(n(r.sales_cents_fin), n(r.sales_cents_set), true),
-        perClick(n(r.sales_cents_fin), n(r.fin_clicks)),
-      ];
-    }),
+    note: by.has(null) ? HIDDEN_LINKS_WHY : undefined,
+    rows: [...PLACES, null]
+      .filter((p) => by.has(p))
+      .map((p) => {
+        const r = by.get(p)!;
+        const f = (col: string) => withSettling(n(r[col + '_fin']), n(r[col + '_set']));
+        return [
+          p ? PLACEMENT_NAME[p] : HIDDEN_LINKS_NAME,
+          int(n(r.clicks)),
+          f('detail_page_views'),
+          f('add_to_carts'),
+          f('purchases'),
+          f('units_sold'),
+          withSettling(n(r.sales_cents_fin), n(r.sales_cents_set), true),
+          perClick(n(r.sales_cents_fin), n(r.fin_clicks)),
+        ];
+      }),
   };
 }
 
@@ -1141,7 +1266,7 @@ export async function listBrandTrackingLinks(brandRef: string): Promise<TableDat
       l.creator,
       l.campaign,
       PLACEMENT_NAME[l.placement],
-      shownUrl(l.url),
+      l.url,
       int(l.clicks),
       int(l.purchases),
       cents(l.fin),
@@ -1163,13 +1288,13 @@ export async function listBrandTeam(brandRef: string): Promise<TableData> {
       { id: string; name: string; email: string; last_active_at: Date | string | null; role: string }[]
     >,
     db().execute(sql`
-      select distinct on (i.email) coalesce(i.name, '') as name, i.email, i.created_at
+      select distinct on (i.email) i.id, coalesce(i.name, '') as name, i.email, i.created_at
       from invites i
       where i.brand_id = ${b.id} and i.kind = 'brand-user' and i.accepted_at is null and i.revoked_at is null
         and i.expires_at > now()
         and not exists (select 1 from users u where u.email = i.email)
       order by i.email, i.created_at desc`) as unknown as Promise<
-      { name: string; email: string; created_at: Date | string }[]
+      { id: string; name: string; email: string; created_at: Date | string }[]
     >,
   ]);
   // Role (Owner, Member, Invited) and the Ids are for the screens' Remove button: hidden columns
@@ -1190,7 +1315,7 @@ export async function listBrandTeam(brandRef: string): Promise<TableData> {
           i.email,
           'Invited ' + shortDate(new Date(i.created_at)),
           'Invited',
-          '',
+          i.id,
           b.id,
         ]),
       ),
@@ -1216,7 +1341,7 @@ export async function getSearchIndex(role: 'brand' | 'admin'): Promise<SearchInd
         Record<string, unknown>[]
       >,
       db().execute(sql`
-        select c.name, b.name as brand from campaigns c join brands b on b.id = c.brand_id
+        select c.id, c.name, b.name as brand from campaigns c join brands b on b.id = c.brand_id
         where c.status <> 'archived' and b.archived_at is null order by c.name`) as unknown as Promise<
         Record<string, unknown>[]
       >,
@@ -1247,7 +1372,7 @@ export async function getSearchIndex(role: 'brand' | 'admin'): Promise<SearchInd
         group: 'Campaigns',
         title: String(r.name),
         sub: String(r.brand),
-        href: ROUTES.adminCampaigns + '#' + nameSlug(String(r.name)),
+        href: ROUTES.adminCampaigns + '/' + String(r.id),
       })),
     ];
     return {
@@ -1267,7 +1392,8 @@ export async function getSearchIndex(role: 'brand' | 'admin'): Promise<SearchInd
       group: 'Creators',
       title: g.first.creator,
       sub: '@' + g.first.handle,
-      href: ROUTES.brandCreators + '#' + g.first.handle.toLowerCase().replace(/[^a-z0-9.]+/g, ''),
+      // the list searched for them: they may be on a later page of it
+      href: ROUTES.brandCreators + '?creator=' + encodeURIComponent(g.first.creator),
     })),
     ...camps.map((c) => ({
       group: 'Campaigns',

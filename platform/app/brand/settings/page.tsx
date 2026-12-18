@@ -174,8 +174,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
             </Tabs>
           </div>
           <DialogRevoke />
-          <CreateKeyDialog brands={[brand.name]} brand={brand.name} />
-          <TeamInvite brand={brand.name} />
+          <CreateKeyDialog brands={[{ value: brand.id, label: brand.name }]} brand={brand.id} />
+          <TeamInvite brand={brand.name} brandId={brand.id} />
           <ModalDialog className="m-dialog" id="disconnect" aria-labelledby="dc-title">
             <div className="m-dialog__head">
               <h2 className="m-dialog__title" id="dc-title">

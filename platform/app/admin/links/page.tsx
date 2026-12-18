@@ -15,17 +15,10 @@ export const metadata: Metadata = {
 export default async function Page() {
   await requireArea('admin');
   const [links, brands] = await Promise.all([listAllTrackingLinks(), listBrands()]);
-  /* each creator's name links to their page, by slug */
-  const creatorLinks = links.rows
-    .map(
-      (r) =>
-        r[links.head.indexOf('Creator')] + '>' + ROUTES.adminCreators + '/' + r[links.head.indexOf('Creator slug')],
-    )
-    .join(';');
   const selects: [string, string[]][] = [
     ['Brand', options(brands, 'Brand')],
     ['Campaign', options(links, 'Campaign')],
-    ['Placement', ['ManyChat', 'Facebook bio button', 'Link-in-bio']],
+    ['Placement', ['ManyChat', 'ManyChat growth', 'Link-in-bio', 'Facebook bio button']],
     ['Creator', options(links, 'Creator')],
   ];
   return (
@@ -52,8 +45,8 @@ export default async function Page() {
             <QuietTable
               data={links}
               label="Tracking links"
-              links={creatorLinks}
-              cols="Link:link|Creator:lead|Brand:text|Campaign:text|Placement:text|Clicks:num|Purchases:num|Final sales:money|Created:meta"
+              rowlinks={'Creator>' + ROUTES.adminCreators + '/>Creator slug'}
+              cols="Link:link|Creator:lead|Brand:text|Campaign:text|Placement:text|Clicks=Clicks, 30 days:num|Purchases=Purchases, 30 days:num|Final sales=Final sales, 30 days:money|Created:meta"
               pageSize={20}
             />
           </div>

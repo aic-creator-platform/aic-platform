@@ -16,7 +16,7 @@ import {
 } from '@/lib/data';
 import { totals } from '@/lib/overview';
 import { ROUTES } from '@/lib/routes';
-import { options } from '@/lib/tables';
+import { choices } from '@/lib/tables';
 import { SubscriptionHook } from './_components/SubscriptionHook';
 import { CreateKeyDialog } from '@/components/partials/CreateKeyDialog';
 import { AmazonPublishers } from './_components/AmazonPublishers';
@@ -204,7 +204,10 @@ export default async function Page() {
             </Tabs>
           </div>
           <DialogRevoke />
-          <CreateKeyDialog brands={options(brands, 'Brand')} brand={brand?.name ?? ''} />
+          <CreateKeyDialog
+            brands={choices(brands, 'Brand', 'Slug')}
+            brand={choices(brands, 'Brand', 'Slug')[0]?.value ?? ''}
+          />
         </div>
       </Dialogs>
     </main>

@@ -5,6 +5,7 @@
    confirmations went through, so the rest of the screen can follow them (the connection pill says Not connected,
    a revoked key's row leaves). A hash that names a dialog opens it (the switcher's "Add brand" lands on
    /admin/brands#add-brand). The dialog markup itself stays where the page puts it. */
+import { useOnce } from '@/lib/hooks/useOnce';
 import {
   createContext,
   useCallback,
@@ -116,6 +117,7 @@ export function DialogConfirm({
 }) {
   const { open, show, close, markDone } = useDialogs();
   const toast = useToast();
+  const [busy, once] = useOnce();
   const confirm = useCallback(async () => {
     const subject = open?.subject;
     // the dialog's subject (the key a Revoke button belongs to) goes to the server as `id`
@@ -126,7 +128,7 @@ export function DialogConfirm({
     if (then) show(then, undefined, true);
   }, [action, close, dialog, fields, markDone, message, open?.subject, show, then, toast]);
   return (
-    <button type="button" {...rest} onClick={confirm}>
+    <button type="button" {...rest} disabled={rest.disabled || busy} onClick={() => void once(confirm)}>
       {children}
     </button>
   );

@@ -38,6 +38,8 @@ export interface CommissionDefault {
   campaign?: string;
   rates: Rates;
   effectiveFrom: string;
+  /** nothing set yet: a brand pays 0% until it is, a campaign follows its brand */
+  unset?: boolean;
 }
 
 export interface CommissionOverride {
@@ -77,7 +79,7 @@ const ratesOf = (r: { mc: number; mcg: number; lib: number; fb: number; ret?: nu
 export async function getCommissionSetup(): Promise<CommissionSetup> {
   await requireActor('admin');
   const d = db();
-  const [creators, brandRules, campaignRows, creatorRules, history] = await Promise.all([
+  const [creators, brandRules, campaignRows, creatorRules, history, allBrands] = await Promise.all([
     d.execute(sql`
       select cr.id as creator_id, ca.brand_id, ca.id as campaign_id,
         cr.name, coalesce(cr.handle, '') as handle, b.name as brand, ca.name as campaign
@@ -117,6 +119,7 @@ export async function getCommissionSetup(): Promise<CommissionSetup> {
       from audit_log a left join users u on u.id = a.actor_user_id
       where a.action = 'commission_rule.save'
       order by a.at desc limit 200`),
+    d.execute(sql`select id, name from brands where archived_at is null`),
   ]);
 
   const defaults: CommissionDefault[] = [];
@@ -128,6 +131,10 @@ export async function getCommissionSetup(): Promise<CommissionSetup> {
       rates: ratesOf({ ...r, ret: 0 }),
       effectiveFrom: longDate(r.effective_from),
     });
+  const none: Rates = { mc: 0, mcg: 0, lib: 0, fb: 0, ret: 0 };
+  for (const b of allBrands as unknown as { id: string; name: string }[])
+    if (!defaults.some((x) => x.brandId === b.id))
+      defaults.push({ kind: 'brand', brandId: b.id, brand: b.name, rates: none, effectiveFrom: '', unset: true });
   for (const c of campaignRows as unknown as {
     campaign_id: string;
     brand_id: string;
@@ -144,7 +151,6 @@ export async function getCommissionSetup(): Promise<CommissionSetup> {
     rule_fb: number | null;
     rule_from: string | null;
   }[]) {
-    // a campaign with neither a rule nor rates of its own follows its brand: no row of its own
     if (c.rule_from !== null)
       defaults.push({
         kind: 'campaign',
@@ -169,6 +175,18 @@ export async function getCommissionSetup(): Promise<CommissionSetup> {
           fb: c.rate_fb_bio_bps!,
         }),
         effectiveFrom: longDate(c.starts_on),
+      });
+    // neither a rule nor rates of its own: it follows its brand until someone sets some
+    else
+      defaults.push({
+        kind: 'campaign',
+        brandId: c.brand_id,
+        campaignId: c.campaign_id,
+        brand: c.brand,
+        campaign: c.campaign,
+        rates: none,
+        effectiveFrom: '',
+        unset: true,
       });
   }
   defaults.sort((a, b) => a.brand.localeCompare(b.brand) || (a.campaign ?? '').localeCompare(b.campaign ?? ''));

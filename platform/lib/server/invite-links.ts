@@ -5,10 +5,11 @@
    campaign (rates are per campaign) and makes their tracking links. */
 import 'server-only';
 import { and, desc, eq, gt, isNull, lt, sql } from 'drizzle-orm';
-import { brands, campaignCreators, campaigns, commissionRules, creators, inviteLinks } from '@/db/schema';
+import { brands, campaignCreators, campaigns, commissionRules, creators, inviteLinks, invites } from '@/db/schema';
 import type { InviteLink } from '@/lib/types';
 import { ensureLinks } from './amazon/links';
 import { audit } from './audit';
+import { closedCampaign } from './campaign-invites';
 import { decryptSecret, encryptSecret, hashToken, newToken } from './crypto';
 import { db } from './db';
 import { shortDate } from './display';
@@ -148,6 +149,17 @@ export async function joinWithLink(viewer: Viewer, token: string): Promise<{ cam
       .limit(1);
     if (already?.status === 'active')
       throw new ActionError('You’re already on this campaign. Your links are on the Links page.', 'conflict');
+    // the AIC team took them off: an open link doesn't undo that, a new invite does
+    if (already?.status === 'removed')
+      throw new ActionError('You’re no longer on this campaign. Ask the AIC team for a new invite.', 'forbidden');
+    const [open] = await tx
+      .select({ status: campaigns.status, endsOn: campaigns.endsOn, brandArchivedAt: brands.archivedAt })
+      .from(campaigns)
+      .innerJoin(brands, eq(brands.id, campaigns.brandId))
+      .where(eq(campaigns.id, campaignId))
+      .limit(1);
+    const closed = open ? closedCampaign(open) : 'This campaign no longer exists.';
+    if (closed) throw new ActionError(closed, 'conflict');
     const counted = await tx
       .update(inviteLinks)
       .set({ used: sql`${inviteLinks.used} + 1` })
@@ -217,6 +229,18 @@ export async function joinWithLink(viewer: Viewer, token: string): Promise<{ cam
         ],
         set: terms,
       });
+    // an emailed invite to the same campaign is answered by this too
+    await tx
+      .update(invites)
+      .set({ acceptedAt: new Date() })
+      .where(
+        and(
+          eq(invites.campaignId, campaignId),
+          eq(invites.creatorId, creatorId),
+          isNull(invites.acceptedAt),
+          isNull(invites.revokedAt),
+        ),
+      );
     await audit(tx, viewer, {
       action: 'campaign.join_link',
       entityType: 'campaign',

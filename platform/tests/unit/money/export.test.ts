@@ -26,6 +26,11 @@ describe.skipIf(!hasDb)('finance export and reconciliation', () => {
       brandName: 'Haverly, "Skin" Co',
       names: ['=HYPERLINK("http://evil.example","click")', 'Ana Ferreira', '+Plus Creator', 'Zoe @home'],
     });
+    // what Ana asked for on her profile: finance pays from it
+    await db()
+      .update(s.creators)
+      .set({ payoutMethod: 'wise', payoutEmail: 'ana.pay@test.example' })
+      .where(eq(s.creators.id, w.creators[1].id));
     const cents = [100_000, 50_000, 30_000, 20_000];
     for (const [i, c] of w.creators.entries()) await sale(c.links.manychat, '2024-05-10', cents[i]);
     await computeMonth('2024-05', { brandIds: [w.brandId], ...ctx });
@@ -42,30 +47,31 @@ describe.skipIf(!hasDb)('finance export and reconciliation', () => {
   it('writes one formula-safe, quoted row per statement with the paid fields', async () => {
     const r = await financeExport(admin, '2024-05', { ip: null });
     expect(r.filename).toBe('aic-statements-for-finance-2024-05.csv');
-    expect(r.rows).toBe(4);
+    // approved, locked and paid only: a statement nobody has approved yet isn't finance's to pay
+    expect(r.rows).toBe(3);
     const lines = r.csv.split('\r\n');
     expect(lines[0]).toBe(FINANCE_HEAD.map((h) => `"${h}"`).join(','));
-    expect(lines).toHaveLength(6); // head, 4 rows, and the closing line break
-    expect(lines[5]).toBe('');
+    expect(lines).toHaveLength(5); // head, 3 rows, and the closing line break
+    expect(lines[4]).toBe('');
     const brand = '"Haverly, ""Skin"" Co"';
     const row = (name: string) => lines.find((l) => l.startsWith(name))!;
     // the creator named as a formula gets its apostrophe; so does a reference starting with a dash
     const evil = row(`"'=HYPERLINK(""http://evil.example"",""click"")",`);
     expect(evil).toMatch(/^"'=HYPERLINK\(""http:\/\/evil\.example"",""click""\)","cr-[a-z0-9]+@test\.example",/);
     expect(
-      evil.endsWith(`,${brand},"2024-05",100.00,0.00,-22.40,77.60,"Paid","2024-07-01","PayPal","'-AIC-PAY-2406-P"`),
+      evil.endsWith(`,${brand},"2024-05",100.00,0.00,-22.40,77.60,"Paid","2024-07-01","PayPal","'-AIC-PAY-2406-P",,`),
     ).toBe(true);
     expect(row('"Ana Ferreira"')).toMatch(
-      /,"2024-05",50\.00,0\.00,0\.00,50\.00,"Paid","2024-07-01","Bank transfer","AIC-PAY-2406-B"$/,
+      /,"2024-05",50\.00,0\.00,0\.00,50\.00,"Paid","2024-07-01","Bank transfer","AIC-PAY-2406-B","Wise","ana\.pay@test\.example"$/,
     );
-    expect(row(`"'+Plus Creator"`)).toMatch(/,30\.00,0\.00,0\.00,30\.00,"Locked",,,$/);
-    expect(row(`"Zoe @home"`)).toMatch(/,20\.00,0\.00,0\.00,20\.00,"Final",,,$/);
+    expect(row(`"'+Plus Creator"`)).toMatch(/,30\.00,0\.00,0\.00,30\.00,"Locked",,,,,$/);
+    expect(row(`"Zoe @home"`)).toBeUndefined();
     // the export itself is in the audit log
     const [a] = await db()
       .select()
       .from(s.auditLog)
       .where(and(eq(s.auditLog.action, 'statements.export'), eq(s.auditLog.actorUserId, admin.userId)));
-    expect(a).toMatchObject({ actorUserId: admin.userId, after: { month: '2024-05', rows: 4 } });
+    expect(a).toMatchObject({ actorUserId: admin.userId, after: { month: '2024-05', rows: 3 } });
   });
 
   it('is for admins only and checks the month', async () => {

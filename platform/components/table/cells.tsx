@@ -194,9 +194,9 @@ export function person(
 
 /** a tracking link: "amazon.com/dp/…" with its last 6 characters kept, and a copy button for the full link */
 export function linkCell(text: string, label: string, inSheet = false): ReactNode {
-  const url = text.trim().replace(/^`+|`+$/g, '');
-  // links from the database are complete; only the stand-in rows still come shortened
-  const full = /^https?:\/\//.test(url) ? url : 'https://www.' + url + '&ref_=aa_maas&tag=maas';
+  // shown without its https://www., copied exactly as it was made: an added or missing tag would lose its sales
+  const full = text.trim().replace(/^`+|`+$/g, '');
+  const url = full.replace(/^https?:\/\/(www\.)?/, '');
   return (
     <span className="m-table__url" title={full}>
       <MidTrunc start={url.slice(0, -6)} end={url.slice(-6)} />
@@ -244,12 +244,11 @@ export function FormPills({ values, weeks }: { values: number[]; weeks: string[]
 }
 
 export function placeNames(text: string): string[] {
-  return text.trim().toLowerCase() === 'all three'
-    ? ['ManyChat', 'Link-in-bio', 'Facebook bio button']
-    : text
-        .split(',')
-        .map((p) => p.trim())
-        .filter(Boolean);
+  return text
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .flatMap((p) => (p.toLowerCase() === 'all three' ? ['ManyChat', 'Link-in-bio', 'Facebook bio button'] : [p]));
 }
 
 export function placesCell(text: string): ReactNode {

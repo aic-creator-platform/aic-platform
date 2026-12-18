@@ -235,12 +235,16 @@
 }
 
 /* access requests: the who cell (name over email) and the row's buttons */
-.m-table__who {
+.t-adminRequests .m-table__who {
   display: grid;
   color: var(--c-text);
 }
-.m-table__who small {
+.t-adminRequests .m-table__who small {
   font-size: var(--t-meta);
+}
+/* a creator's rates, one card per campaign */
+.o-creatorDetail__main .m-card + .m-card {
+  margin-top: 1.2rem;
 }
 .m-reqActs {
   display: inline-flex;

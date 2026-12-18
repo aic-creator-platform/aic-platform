@@ -14,7 +14,7 @@ import type { TableData } from '@/lib/types';
 const RULES = { email: { error: 'Enter an email we can reply to.' } };
 
 /** a row's Remove: sends the removal, then drops the row */
-function RemoveRecipient({ onRemoved }: { onRemoved: (email: string) => void }) {
+function RemoveRecipient({ brandId, onRemoved }: { brandId: string; onRemoved: (email: string) => void }) {
   const box = useTableBox();
   const toast = useToast();
   const action = box?.action?.label === 'Remove' ? box.action : null;
@@ -23,16 +23,16 @@ function RemoveRecipient({ onRemoved }: { onRemoved: (email: string) => void }) 
     const email = (action.row.Email ?? '').trim();
     box.setAction(null);
     if (!email) return;
-    void submit(removeReportRecipient, { email }).then((ok) => {
+    void submit(removeReportRecipient, { email, brand_id: brandId }).then((ok) => {
       if (!ok) return;
       onRemoved(email.toLowerCase());
       toast('Removed');
     });
-  }, [action, box, onRemoved, toast]);
+  }, [action, box, brandId, onRemoved, toast]);
   return null;
 }
 
-export function Recipients({ data }: { data: TableData }) {
+export function Recipients({ data, brandId }: { data: TableData; brandId: string }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [added, setAdded] = useState<string[]>([]);
@@ -43,7 +43,7 @@ export function Recipients({ data }: { data: TableData }) {
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = e.currentTarget;
-    if (!form.check(f) || !(await submit(addReportRecipient, fieldsOf(f)))) return;
+    if (!form.check(f) || !(await submit(addReportRecipient, { ...fieldsOf(f), brand_id: brandId }))) return;
     const email = input.current!.value.trim().toLowerCase();
     setAdded((a) => a.concat(email));
     setRemoved((r) => r.filter((x) => x !== email));
@@ -84,7 +84,7 @@ export function Recipients({ data }: { data: TableData }) {
           action="Remove"
           empty="No one gets the reports yet. Add a recipient."
         />
-        <RemoveRecipient onRemoved={(e) => setRemoved((r) => r.concat(e))} />
+        <RemoveRecipient brandId={brandId} onRemoved={(e) => setRemoved((r) => r.concat(e))} />
       </TableBox>
       <form className="m-inlineAdd" id="add-recipient" hidden={!open} noValidate onSubmit={save} onInput={form.onInput}>
         <div className="a-field">

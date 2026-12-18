@@ -1,7 +1,8 @@
 /* AIC Creator Platform: the finance export and reconciliation, for admins only.
 
-   - financeExport(): one month's statements as CSV for the finance team: creator, email, brand, month, commission,
-     retainer, adjustments, total, status, paid on, method, reference. Amounts are plain numbers ("1206.80"); text is
+   - financeExport(): one month's approved, locked and paid statements as CSV for the finance team: creator, email,
+     brand, month, commission, retainer, adjustments, total, status, paid on, method, reference, and how and where the
+     creator asked to be paid. Amounts are plain numbers ("1206.80"); text is
      quoted and formula-safe, the same rules as the screens' own CSV exports (lib/client/files.ts).
    - reconciliation(): per month, what is locked against what is paid, with the locked statements not yet paid.
    - payoutBatches(): the recorded payouts, each with the statements on it and whether their totals agree.
@@ -65,6 +66,8 @@ export const FINANCE_HEAD = [
   'Paid on',
   'Method',
   'Reference',
+  'Pay by',
+  'Pay to',
 ];
 
 /** A month's statements as the finance team's CSV. The export is written to the audit log (it holds emails). */
@@ -84,11 +87,11 @@ export async function financeExport(
     select c.name as creator, c.email, b.name as brand, to_char(s.month, 'YYYY-MM') as month,
       s.commission_cents::text as commission, s.retainer_cents::text as retainer,
       s.adjustments_cents::text as adjustments, s.total_cents::text as total, s.status,
-      s.paid_on::text as paid_on, s.payout_method, s.payout_ref
+      s.paid_on::text as paid_on, s.payout_method, s.payout_ref, c.payout_method as pay_by, c.payout_email as pay_to
     from statements s
     join creators c on c.id = s.creator_id
     join brands b on b.id = s.brand_id
-    where s.month = ${m.first}::date
+    where s.month = ${m.first}::date and s.status in ('approved', 'locked', 'paid')
     order by b.name, c.name, s.id
   `)) as unknown as Record<string, string | null>[];
   const t = (v: string | null): Cell => (v === null || v === '' ? null : { text: v });
@@ -107,6 +110,9 @@ export async function financeExport(
       t(r.paid_on),
       t(r.payout_method ? PAYOUT_METHOD_LABEL[r.payout_method as PayoutMethod] : null),
       t(r.payout_ref),
+      // what the creator asked for on their profile: empty until they say
+      t(r.pay_by ? PAYOUT_METHOD_LABEL[r.pay_by as PayoutMethod] : null),
+      t(r.pay_to),
     ]),
   );
   await db().transaction((tx) =>

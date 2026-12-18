@@ -81,7 +81,7 @@ export async function getAdminChrome(): Promise<AdminChromeData> {
       where b.archived_at is null
       order by b.name`),
     db().execute(sql`
-      select c.name, b.name as brand, c.status, c.starts_on::text as starts_on, c.ends_on::text as ends_on
+      select c.id, c.name, b.name as brand, c.status, c.starts_on::text as starts_on, c.ends_on::text as ends_on
       from campaigns c join brands b on b.id = c.brand_id
       where c.status <> 'archived' and b.archived_at is null
       order by b.name, c.name`),
@@ -109,6 +109,7 @@ export async function getAdminChrome(): Promise<AdminChromeData> {
   )[0];
   const brandRows = brands as unknown as { name: string; slug: string; status: string | null; campaigns: number }[];
   const campaignRows = campaigns as unknown as {
+    id: string;
     name: string;
     brand: string;
     status: string;
@@ -151,7 +152,7 @@ export async function getAdminChrome(): Promise<AdminChromeData> {
       name: r.name,
       brand: r.brand,
       status: campaignState(r.status, r.starts_on, r.ends_on, c.today),
-      href: ROUTES.adminCampaigns + '#' + slug(r.name),
+      href: ROUTES.adminCampaigns + '/' + r.id,
     })),
     counts: {
       brands: c.brands,

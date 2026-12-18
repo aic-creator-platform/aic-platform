@@ -38,7 +38,7 @@ export function OverviewChart({
 
   /** the head for one day, the crosshair's height, and what the live line says */
   function read(k: number): { head: ReactNode; y: number; said: string } {
-    const i = k + o.from;
+    const i = k;
     const v = values[k];
     const day = o.days[i];
     const shown = meta.money ? <Money v={v} /> : count(v);
@@ -67,7 +67,7 @@ export function OverviewChart({
       };
     }
     const pv = o.estimateAt(metric as Exclude<Metric, 'clicks'>, i);
-    const age = 30 - i;
+    const age = o.age(i);
     const est = 'about ' + (meta.money ? '$' : '') + groups(round10(pv));
     /* two meta lines, so the 390 head breaks between the facts; Projected leads with the estimate */
     const head =
@@ -107,19 +107,23 @@ export function OverviewChart({
     setLive(read(to).said);
   };
 
-  const marks = [0, 1, 2, 3, 4].map((q) => o.days[o.from + Math.round(((n - 1) * q) / 4)]);
+  const marks = (n < 5 ? o.days.map((_d, i) => i) : [0, 1, 2, 3, 4].map((q) => Math.round(((n - 1) * q) / 4))).map(
+    (i) => o.days[i],
+  );
   const settlingLine = clicks
     ? ' Clicks are counted at the click.'
     : o.noneFinal
       ? ' Every day in this range is still settling.'
-      : ' The last 14 days are still settling.';
+      : o.allFinal
+        ? ' Every day in this range is final.'
+        : ' The last ' + o.settleDays + ' days are still settling.';
 
   return (
     <section className="m-tile m-chartTile" aria-label="Chart by day">
       <div className="m-chartTile__head">
         {reading ? (
           <>
-            <span className="m-chartTile__title">{o.days[point! + o.from]}</span>
+            <span className="m-chartTile__title">{o.days[point!]}</span>
             <span className="m-chartTile__read">{reading.head}</span>
           </>
         ) : (
@@ -159,7 +163,7 @@ export function OverviewChart({
         className={cx('m-chartTile__plot', swapping && 'is-swapping')}
         tabIndex={0}
         role="img"
-        aria-label={meta.chart + ', last ' + n + ' days.' + settlingLine + ' Use the arrow keys to read each day.'}
+        aria-label={meta.chart + ', ' + o.dates + '.' + settlingLine + ' Use the arrow keys to read each day.'}
         onPointerMove={(e) => setPoint(dayAt(svg.current, e.clientX, n))}
         onPointerLeave={() => setPoint(null)}
         onKeyDown={onKeyDown}
@@ -171,7 +175,7 @@ export function OverviewChart({
           id="bo"
           className="m-chartTile__svg"
           values={values}
-          settleFrom={clicks ? n : o.finalDays - o.from}
+          settleFrom={clicks ? n : o.finalDays}
           band
           top={34}
           proj={proj}

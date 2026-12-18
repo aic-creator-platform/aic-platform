@@ -32,7 +32,7 @@ import { csvValue } from '@/lib/client/files';
 import { useSearchParam } from '@/lib/hooks/useUrl';
 import { avatar, cellText, formCell, linkCell, moneyCell, person, pill, placeNames, placesCell } from './cells';
 import { RowSheet, type SheetConfig } from './RowSheets';
-import { RIGHT, UNSORTED, readSpec, rowId, slug, sortValue, type Col, type TableSpec } from './spec';
+import { RIGHT, UNSORTED, readSpec, rowId, slug, sortValue, timeValue, type Col, type TableSpec } from './spec';
 import { useTableActive, useTableBox } from './TableBox';
 
 export type DataTableProps = TableSpec & {
@@ -108,6 +108,20 @@ function TableRow({
 
 type Row = { key: string; ri: number; r: string[]; values: string[]; extra: string; search: string; noAction: boolean };
 
+/** Whether a row has a filter's value in the filter's own column: "ManyChat" isn't "ManyChat growth", and a campaign
+    called Glow isn't Summer Glow. A filter that names no column reads the whole row. */
+function holds(head: string[], row: Row, name: string, value: string): boolean {
+  const want = name.toLowerCase();
+  const at = head.findIndex((h) => h.toLowerCase() === want || h.toLowerCase() === want + 's');
+  if (at < 0) return row.search.includes(value.toLowerCase());
+  const v = value.toLowerCase();
+  const cell = (row.values[at] ?? '').toLowerCase();
+  if (cell === v) return true;
+  return (want === 'placement' ? placeNames(row.values[at] ?? '') : cell.split(',')).some(
+    (x) => x.trim().toLowerCase() === v,
+  );
+}
+
 export function DataTable(props: DataTableProps) {
   const inActive = useTableActive();
   const { data, portraits, weeks, sheet, tableKey, active = inActive } = props;
@@ -137,7 +151,10 @@ export function DataTable(props: DataTableProps) {
   const rows: Row[] = useMemo(
     () =>
       spec.rows.map((r, ri) => {
-        const key = tkey + ':' + ri;
+        /* a row is known by its record's id where it has one, so a tick or a decision stays with the right person when
+           the list changes (a new application pushes every row down one) */
+        const id = head.indexOf('Id') > -1 ? r[head.indexOf('Id')] : '';
+        const key = tkey + ':' + (id || ri);
         const p = box?.patches[key];
         const values = p ? head.map((h, i) => (h in p ? p[h] : r[i])) : r;
         const extraValue = extra ? (p?.[extra.head] ?? extra.value) : '';
@@ -158,8 +175,8 @@ export function DataTable(props: DataTableProps) {
     const q = box.query.trim().toLowerCase();
     if (box.chip && filterOf(row) !== box.chip) return false;
     if (q && row.search.indexOf(q) < 0) return false;
-    for (const v of Object.values(box.selects)) if (v && row.search.indexOf(v.toLowerCase()) < 0) return false;
-    if (box.creator && row.search.indexOf(box.creator.toLowerCase()) < 0) return false;
+    for (const [name, v] of Object.entries(box.selects)) if (v && !holds(head, row, name, v)) return false;
+    if (box.creator && !holds(head, row, 'creator', box.creator)) return false;
     return true;
   };
 
@@ -168,9 +185,15 @@ export function DataTable(props: DataTableProps) {
     const col = cols[sort.col];
     const num = RIGHT.has(col.type);
     return rows.slice().sort((x, y) => {
+      const tx = timeValue(x.values[col.i] ?? '');
+      const ty = timeValue(y.values[col.i] ?? '');
       const a = sortValue(x.values[col.i] ?? '');
       const c = sortValue(y.values[col.i] ?? '');
-      const d = num ? parseFloat(a) - parseFloat(c) : a.localeCompare(c);
+      const d = num
+        ? (parseFloat(a) || 0) - (parseFloat(c) || 0)
+        : tx !== null && ty !== null
+          ? tx - ty
+          : a.localeCompare(c);
       return sort.dir === 'ascending' ? d : -d;
     });
   }, [rows, sort, cols]);
@@ -370,7 +393,14 @@ export function DataTable(props: DataTableProps) {
   const cell = (col: Col, row: Row, inSheet: boolean, refs?: RowRefs): ReactNode => {
     const r = row.values;
     const v = col.i < r.length ? r[col.i] : '';
-    let link: string | undefined = spec.links[v.trim()];
+    const to = spec.rowlinks.get(col.i);
+    let link: string | undefined = !to
+      ? undefined
+      : to.id < 0
+        ? to.base
+        : r[to.id]
+          ? to.base + encodeURIComponent(r[to.id])
+          : undefined;
     if (col.type === 'lead' && props.hash && cols[0].i === col.i) link = '#' + slug(v);
     switch (col.type) {
       case 'person':

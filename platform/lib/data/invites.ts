@@ -2,12 +2,13 @@
    the only key: a missing, used, withdrawn or expired token shows the "link expired" state, and nothing about the
    invite is shown without a valid one. */
 import 'server-only';
-import { and, desc, eq, isNull, lte } from 'drizzle-orm';
-import { amazonConnections, brands, campaignCreators, campaigns, commissionRules, creators } from '@/db/schema';
+import { and, desc, eq } from 'drizzle-orm';
+import { amazonConnections, brands, campaignCreators, campaigns, creators } from '@/db/schema';
 import { db } from '@/lib/server/db';
 import { productPhoto, shortDate } from '@/lib/server/display';
 import { findInvite } from '@/lib/server/invites';
-import { campaignRates } from '@/lib/server/rates';
+import { closedCampaign } from '@/lib/server/campaign-invites';
+import { campaignRates, creatorCampaignRates, creatorCampaignTerms } from '@/lib/server/rates';
 import type { PlacementKind } from '@/lib/types';
 
 export interface OnboardingInvite {
@@ -17,33 +18,11 @@ export interface OnboardingInvite {
   /** the campaign the invite brings them into, when there is one */
   campaign: string | null;
   brand: string | null;
-  /** commission percent per placement: the campaign's, or the platform default */
-  rates: Record<PlacementKind, number>;
+  /** commission percent per placement: what this creator is offered on the campaign; null with no campaign yet */
+  rates: Record<PlacementKind, number> | null;
 }
 
 const pct = (bps: number) => Math.round(bps) / 100;
-
-async function platformRates(): Promise<Record<PlacementKind, number>> {
-  const today = new Date().toISOString().slice(0, 10);
-  const [r] = await db()
-    .select()
-    .from(commissionRules)
-    .where(
-      and(
-        isNull(commissionRules.brandId),
-        isNull(commissionRules.creatorId),
-        lte(commissionRules.effectiveFrom, today),
-      ),
-    )
-    .orderBy(desc(commissionRules.effectiveFrom))
-    .limit(1);
-  return {
-    manychat: pct(r?.rateManychatBps ?? 1000),
-    'link-in-bio': pct(r?.rateLinkInBioBps ?? 800),
-    'facebook-bio-button': pct(r?.rateFbBioBps ?? 600),
-    'manychat-growth': pct(r?.rateManychatGrowthBps ?? r?.rateManychatBps ?? 1000),
-  };
-}
 
 /** creator onboarding (/onboarding/creator?t=) */
 export async function getCreatorOnboarding(token: string | undefined): Promise<OnboardingInvite | null> {
@@ -51,19 +30,27 @@ export async function getCreatorOnboarding(token: string | undefined): Promise<O
   if (!inv) return null;
   if (inv.campaignId) {
     const [c] = await db()
-      .select({ name: campaigns.name, brand: brands.name })
+      .select({
+        name: campaigns.name,
+        brand: brands.name,
+        status: campaigns.status,
+        endsOn: campaigns.endsOn,
+        brandArchivedAt: brands.archivedAt,
+      })
       .from(campaigns)
       .innerJoin(brands, eq(brands.id, campaigns.brandId))
       .where(eq(campaigns.id, inv.campaignId))
       .limit(1);
-    if (c)
+    if (c && !closedCampaign(c))
       return {
         token: token!,
         email: inv.email,
         name: inv.name ?? '',
         campaign: c.name,
         brand: c.brand,
-        rates: await campaignRates(inv.campaignId),
+        rates: inv.creatorId
+          ? await creatorCampaignRates(inv.creatorId, inv.campaignId)
+          : await campaignRates(inv.campaignId),
       };
   }
   return {
@@ -72,7 +59,7 @@ export async function getCreatorOnboarding(token: string | undefined): Promise<O
     name: inv.name ?? '',
     campaign: null,
     brand: null,
-    rates: await platformRates(),
+    rates: null,
   };
 }
 
@@ -159,7 +146,7 @@ export async function getCreatorOnboardingForViewer(): Promise<OnboardingInvite 
     name: v.name,
     campaign: c?.name ?? null,
     brand: c?.brand ?? null,
-    rates: c ? await campaignRates(c.id) : await platformRates(),
+    rates: c ? await creatorCampaignRates(v.creatorId, c.id) : null,
   };
 }
 
@@ -211,34 +198,17 @@ export async function getCampaignInviteView(token: string | undefined): Promise<
       creatorName: creators.name,
       handle: creators.handle,
       creatorUserId: creators.userId,
+      status: campaigns.status,
+      brandArchivedAt: brands.archivedAt,
     })
     .from(campaigns)
     .innerJoin(brands, eq(brands.id, campaigns.brandId))
     .innerJoin(creators, eq(creators.id, invite.creatorId))
     .where(eq(campaigns.id, invite.campaignId))
     .limit(1);
-  if (!row) return null;
-  // the terms offered: the creator's own rule for the brand in force today, else the campaign's headline
-  const [own] = await db()
-    .select()
-    .from(commissionRules)
-    .where(
-      and(
-        eq(commissionRules.brandId, row.brandId),
-        eq(commissionRules.creatorId, invite.creatorId),
-        lte(commissionRules.effectiveFrom, new Date().toISOString().slice(0, 10)),
-      ),
-    )
-    .orderBy(desc(commissionRules.effectiveFrom))
-    .limit(1);
-  const rates = own
-    ? {
-        manychat: pct(own.rateManychatBps),
-        'link-in-bio': pct(own.rateLinkInBioBps),
-        'facebook-bio-button': pct(own.rateFbBioBps),
-        'manychat-growth': pct(own.rateManychatGrowthBps),
-      }
-    : await campaignRates(row.campaignId);
+  if (!row || closedCampaign(row)) return null;
+  // the terms offered for this campaign, as the creator's own pages and the statements read them
+  const terms = await creatorCampaignTerms(invite.creatorId, row.campaignId);
   const { getViewer } = await import('@/lib/server/viewer');
   const v = await getViewer();
   const mode: CampaignInviteView['mode'] =
@@ -262,7 +232,7 @@ export async function getCampaignInviteView(token: string | undefined): Promise<
       productAlt: row.productName,
       forName: row.creatorName,
       forHandle: row.handle ?? '',
-      rates,
+      rates: terms.rates,
     },
     brief: {
       startsOn: shortDate(row.startsOn),
@@ -270,7 +240,7 @@ export async function getCampaignInviteView(token: string | undefined): Promise<
       product: { name: row.productName },
       brief: row.brief,
       deliverables: row.deliverables,
-      retainer: (own?.retainerCents ?? 0) / 100,
+      retainer: terms.retainer,
     },
     message: invite.message,
   };
@@ -292,12 +262,13 @@ export async function getInviteLinkView(token: string | undefined): Promise<Camp
       startsOn: campaigns.startsOn,
       endsOn: campaigns.endsOn,
       status: campaigns.status,
+      brandArchivedAt: brands.archivedAt,
     })
     .from(campaigns)
     .innerJoin(brands, eq(brands.id, campaigns.brandId))
     .where(eq(campaigns.id, link.campaignId))
     .limit(1);
-  if (!row || row.status === 'archived') return null;
+  if (!row || closedCampaign(row)) return null;
   const { getViewer } = await import('@/lib/server/viewer');
   const v = await getViewer();
   return {

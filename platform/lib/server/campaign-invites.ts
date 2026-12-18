@@ -62,6 +62,29 @@ async function recordOffer(
     });
 }
 
+/** why a campaign takes nobody new, or null while it does: archived (it, or its brand), or past its last day */
+export function closedCampaign(c: {
+  status: string;
+  endsOn: string | null;
+  brandArchivedAt: Date | string | null;
+}): string | null {
+  if (c.status === 'archived' || c.brandArchivedAt) return 'This campaign has closed, so the invite no longer works.';
+  if (c.endsOn && c.endsOn < new Date().toISOString().slice(0, 10))
+    return 'This campaign has ended, so the invite no longer works.';
+  return null;
+}
+
+async function assertOpen(tx: Tx, campaignId: string) {
+  const [c] = await tx
+    .select({ status: campaigns.status, endsOn: campaigns.endsOn, brandArchivedAt: brands.archivedAt })
+    .from(campaigns)
+    .innerJoin(brands, eq(brands.id, campaigns.brandId))
+    .where(eq(campaigns.id, campaignId))
+    .limit(1);
+  const closed = c ? closedCampaign(c) : 'This campaign no longer exists.';
+  if (closed) throw new ActionError(closed, 'conflict');
+}
+
 export async function inviteCreatorsToCampaign(
   actor: Viewer,
   campaignId: string,
@@ -78,14 +101,15 @@ export async function inviteCreatorsToCampaign(
         name: campaigns.name,
         brandId: campaigns.brandId,
         status: campaigns.status,
+        endsOn: campaigns.endsOn,
+        brandArchivedAt: brands.archivedAt,
         brand: brands.name,
       })
       .from(campaigns)
       .innerJoin(brands, eq(brands.id, campaigns.brandId))
       .where(eq(campaigns.id, campaignId))
       .limit(1);
-    if (!camp || camp.status === 'archived')
-      throw new ActionError('That campaign isn’t open for invites.', 'not-found');
+    if (!camp || closedCampaign(camp)) throw new ActionError('That campaign isn’t open for invites.', 'not-found');
     const people = await tx
       .select({
         id: creators.id,
@@ -169,7 +193,17 @@ export async function acceptCampaignInvite(
   const campaignId = inv.campaignId;
   const creatorId = inv.creatorId;
   await db().transaction(async (tx) => {
+    await assertOpen(tx, campaignId);
     if (!(await spendInvite(tx, inv.id))) throw new ActionError('This invite is no longer open.', 'conflict');
+    const [was] = await tx
+      .select({ status: campaignCreators.status })
+      .from(campaignCreators)
+      .where(and(eq(campaignCreators.campaignId, campaignId), eq(campaignCreators.creatorId, creatorId)))
+      .limit(1)
+      .for('update');
+    // already on it (through an invite link, or the app): the day they joined, and so their retainer, stays
+    if (was?.status === 'active') return;
+    if (was?.status === 'removed') throw new ActionError('This invite is no longer open.', 'conflict');
     const updated = await tx
       .update(campaignCreators)
       .set({ status: 'active', joinedAt: new Date() })
@@ -219,6 +253,7 @@ export async function answerCampaignInvite(
     throw new ActionError("You don't have access to that.", 'forbidden');
   const creatorId = viewer.creatorId;
   await db().transaction(async (tx) => {
+    if (answer === 'accept') await assertOpen(tx, campaignId);
     const done = await tx
       .update(campaignCreators)
       .set(answer === 'accept' ? { status: 'active', joinedAt: new Date() } : { status: 'declined' })

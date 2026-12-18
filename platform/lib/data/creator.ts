@@ -8,7 +8,8 @@
    Figures follow the money rules (lib/server/money): commission is the creator's rate in
    force on each day times that day's sales base, rounded once per link and rate; a day is final once its 14-day
    window has closed (day + 14 < today); the retainer is the creator's own for the month. Home's period is the 30
-   days to yesterday. */
+   days to yesterday. Sales and clicks on links Amazon still hides (under 10 clicks) count in every total, priced as
+   the statements price them (lib/server/money/hidden.ts). */
 import 'server-only';
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
@@ -26,9 +27,9 @@ import {
   statementLines,
   statements,
   trackingLinks,
-  unsplitDailyMetrics,
 } from '@/db/schema';
 import { MONTHS_LONG } from '@/lib/format';
+import { HIDDEN_LINKS_NOTE } from '@/lib/placements';
 import { STANDIN } from '@/lib/routes';
 import { db } from '@/lib/server/db';
 import { productPhoto, shortDate } from '@/lib/server/display';
@@ -43,6 +44,7 @@ import {
   parseMonth,
   todayIn,
 } from '@/lib/server/money/dates';
+import { hiddenRateBps, hiddenRows } from '@/lib/server/money/hidden';
 import { commissionCents } from '@/lib/server/money/maths';
 import { activeKey, loadRuleBook, type RuleBook } from '@/lib/server/money/rules';
 import { isUuid } from '@/lib/server/money/sqlx';
@@ -70,6 +72,9 @@ export const CREATOR_PLACE_ORDER: PlacementKind[] = [
   'link-in-bio',
   'facebook-bio-button',
 ];
+
+/** a statement's lines in placement order, the hidden links' line last */
+const lineOrder = (p: PlacementKind | null) => (p ? CREATOR_PLACE_ORDER.indexOf(p) : CREATOR_PLACE_ORDER.length);
 
 const PAYOUT_NAME: Record<'paypal' | 'bank' | 'wise', string> = {
   paypal: 'PayPal',
@@ -190,6 +195,8 @@ export interface CreatorEnrolment {
   deliverables: string[];
   /** the brand's Amazon Ads connection can make links */
   amazonReady: boolean;
+  /** the campaign has its Amazon product page, which links point to */
+  hasProduct: boolean;
   /** live: on it and running. invited: an invite is open. ended: it ended, or they left it. null: not shown */
   phase: 'live' | 'invited' | 'ended' | null;
 }
@@ -210,6 +217,7 @@ export const creatorEnrolments = cache(async (creatorId: string): Promise<Creato
         endsOn: campaigns.endsOn,
         status: campaignCreators.status,
         productName: campaigns.productName,
+        productUrl: campaigns.productUrl,
         productImageKey: campaigns.productImageKey,
         brief: campaigns.brief,
         dos: campaigns.dos,
@@ -270,6 +278,7 @@ export const creatorEnrolments = cache(async (creatorId: string): Promise<Creato
       dos: r.dos,
       donts: r.donts,
       deliverables: r.deliverables,
+      hasProduct: !!r.productUrl,
       amazonReady:
         (r.amazonStatus === 'connected' || r.amazonStatus === 'failed') && r.profileId !== null && r.profileId !== '',
       phase,
@@ -327,9 +336,6 @@ export interface CreatorTally {
   salesSettling: number;
   commission: number;
   commissionSettling: number;
-  /** the part of clicks and sales Amazon reports for the creator but not for any one link (creatorUnsplit) */
-  clicksNoLink: number;
-  salesNoLink: number;
 }
 
 export interface CreatorLinkTally extends CreatorTally {
@@ -345,8 +351,6 @@ export const emptyCreatorTally = (): CreatorTally => ({
   salesSettling: 0,
   commission: 0,
   commissionSettling: 0,
-  clicksNoLink: 0,
-  salesNoLink: 0,
 });
 
 export function addCreatorTally(into: CreatorTally, t: CreatorTally): CreatorTally {
@@ -357,13 +361,13 @@ export function addCreatorTally(into: CreatorTally, t: CreatorTally): CreatorTal
   into.salesSettling += t.salesSettling;
   into.commission += t.commission;
   into.commissionSettling += t.commissionSettling;
-  into.clicksNoLink += t.clicksNoLink;
-  into.salesNoLink += t.salesNoLink;
   return into;
 }
 
 export interface CreatorPriced {
   perLink: Map<string, CreatorLinkTally>;
+  /** per campaign: what Amazon reports for the creator but not for one link (links under 10 clicks) */
+  hidden: Map<string, CreatorTally>;
   /** commission by day, in cents (not rounded: for the chart's shape) */
   daily: Map<string, number>;
   /** sales base and rate per placement, for the effective rate */
@@ -371,14 +375,15 @@ export interface CreatorPriced {
 }
 
 /** Prices a creator's links day by day between two days (from null: since the start): the rate in force for the
-    creator on each day, settling or final by the 14-day window, rounded once per link, rate and status. */
+    creator on each day, settling or final by the 14-day window, rounded once per link, rate and status. The links'
+    campaigns' hidden figures are priced with them. */
 export async function priceCreatorLinks(
   creatorId: string,
   links: CreatorLinkRecord[],
   from: string | null,
   to: string,
 ): Promise<CreatorPriced> {
-  const out: CreatorPriced = { perLink: new Map(), daily: new Map(), byPlacement: new Map() };
+  const out: CreatorPriced = { perLink: new Map(), hidden: new Map(), daily: new Map(), byPlacement: new Map() };
   if (!links.length) return out;
   const [{ settings, finalThrough }, book] = await Promise.all([creatorMoneyDay(), creatorRuleBook(creatorId)]);
   const total = settings.base === 'total';
@@ -446,6 +451,34 @@ export async function priceCreatorLinks(
     p.commission += cents;
     if (g.settling) p.settling += cents;
   }
+
+  const campaignIds = new Set(links.map((l) => l.campaignId));
+  const hiddenGroups = new Map<string, { t: CreatorTally; rate: number; settling: boolean; base: number }>();
+  for (const h of await hiddenRows(db(), { from, to, base: settings.base, creatorIds: [creatorId] })) {
+    if (!campaignIds.has(h.campaignId)) continue;
+    const settling = h.day > finalThrough;
+    let t = out.hidden.get(h.campaignId);
+    if (!t) out.hidden.set(h.campaignId, (t = emptyCreatorTally()));
+    t.clicks += h.clicks;
+    t.orders += h.orders;
+    t.sales += h.baseCents;
+    if (settling) {
+      t.ordersSettling += h.orders;
+      t.salesSettling += h.baseCents;
+    }
+    if (!h.baseCents) continue;
+    const rate = hiddenRateBps(book.ratesFor(h).rates, h.could);
+    const gk = h.campaignId + '|' + rate + '|' + settling;
+    const g = hiddenGroups.get(gk);
+    if (g) g.base += h.baseCents;
+    else hiddenGroups.set(gk, { t, rate, settling, base: h.baseCents });
+    out.daily.set(h.day, (out.daily.get(h.day) ?? 0) + (h.baseCents * rate) / 10_000);
+  }
+  for (const g of hiddenGroups.values()) {
+    const cents = commissionCents(g.base, g.rate);
+    g.t.commission += cents;
+    if (g.settling) g.t.commissionSettling += cents;
+  }
   return out;
 }
 
@@ -455,65 +488,16 @@ export const creatorWindowFigures = cache(async (creatorId: string): Promise<Cre
   return priceCreatorLinks(creatorId, links, d.from, d.to);
 });
 
-export function creatorTallyOf(p: CreatorPriced, linkIds?: Set<string>): CreatorTally {
+/** everything priced, or one campaign's part of it: its links and its hidden figures */
+export function creatorTallyOf(
+  p: CreatorPriced,
+  only?: { campaignId: string; linkIds: ReadonlySet<string> },
+): CreatorTally {
   const sum = emptyCreatorTally();
-  for (const [id, t] of p.perLink) if (!linkIds || linkIds.has(id)) addCreatorTally(sum, t);
+  for (const [id, t] of p.perLink) if (!only || only.linkIds.has(id)) addCreatorTally(sum, t);
+  for (const [id, t] of p.hidden) if (!only || only.campaignId === id) addCreatorTally(sum, t);
   return sum;
 }
-
-/** What Amazon reports for the creator beyond their links' figures, per campaign, between two days (from null: since
-    the start). Amazon hides a link's figures until it has 10 clicks, yet counts them, and any sale they led to, in
-    the creator's total (unsplit_daily_metrics, as on the brand's screens). No commission is worked out here: each
-    link has its own rate, and Amazon hasn't said which link it was. */
-export async function creatorUnsplit(
-  creatorId: string,
-  from: string | null,
-  to: string,
-): Promise<Map<string, CreatorTally>> {
-  const { settings, finalThrough } = await creatorMoneyDay();
-  const total = settings.base === 'total';
-  const rows = await db()
-    .select({
-      campaignId: unsplitDailyMetrics.campaignId,
-      day: unsplitDailyMetrics.day,
-      clicks: unsplitDailyMetrics.clicks,
-      purchases: unsplitDailyMetrics.purchases,
-      totalPurchases: unsplitDailyMetrics.totalPurchases,
-      sales: unsplitDailyMetrics.salesCents,
-      totalSales: unsplitDailyMetrics.totalSalesCents,
-    })
-    .from(unsplitDailyMetrics)
-    .where(
-      and(
-        eq(unsplitDailyMetrics.creatorId, creatorId),
-        from ? gte(unsplitDailyMetrics.day, from) : undefined,
-        lte(unsplitDailyMetrics.day, to),
-      ),
-    );
-  const out = new Map<string, CreatorTally>();
-  for (const r of rows) {
-    const orders = total ? r.totalPurchases : r.purchases;
-    const sales = Number(total ? r.totalSales : r.sales);
-    let t = out.get(r.campaignId);
-    if (!t) out.set(r.campaignId, (t = emptyCreatorTally()));
-    t.clicks += r.clicks;
-    t.clicksNoLink += r.clicks;
-    t.orders += orders;
-    t.sales += sales;
-    t.salesNoLink += sales;
-    if (r.day > finalThrough) {
-      t.ordersSettling += orders;
-      t.salesSettling += sales;
-    }
-  }
-  return out;
-}
-
-/** the same over Home's 30 days */
-export const creatorWindowUnsplit = cache(async (creatorId: string): Promise<Map<string, CreatorTally>> => {
-  const d = await creatorMoneyDay();
-  return creatorUnsplit(creatorId, d.from, d.to);
-});
 
 /** rates in percent for one creator on one campaign on a day (12.5, not 1250) */
 export function creatorPercentRates(
@@ -642,7 +626,7 @@ export async function listCreatorPlacementEarnings(creatorId: string): Promise<C
   ]);
   const live = ens.filter((e) => e.phase === 'live');
   const used = new Set<PlacementKind>([...chosen.map((p) => p.placement), ...w.byPlacement.keys()]);
-  return CREATOR_PLACE_ORDER.filter((p) => used.has(p)).map((placement) => {
+  const rows: CreatorPlacementEarning[] = CREATOR_PLACE_ORDER.filter((p) => used.has(p)).map((placement) => {
     const f = w.byPlacement.get(placement) ?? { base: 0, commission: 0, clicks: 0, settling: 0 };
     const liveRates = [...new Set(live.map((e) => creatorPercentRates(book, c.id, e, d.today)[placement]))];
     const rate =
@@ -653,6 +637,18 @@ export async function listCreatorPlacementEarnings(creatorId: string): Promise<C
           : (liveRates[0] ?? 0);
     return { placement, clicks: f.clicks, rate, commission: dollars(f.commission), settling: dollars(f.settling) };
   });
+  // what Amazon hasn't put on one link yet gets its own row, so the rows add up to the figures above them
+  const h = [...w.hidden.values()].reduce(addCreatorTally, emptyCreatorTally());
+  if (h.clicks || h.sales) {
+    rows.push({
+      placement: null,
+      clicks: h.clicks,
+      rate: h.sales > 0 ? Math.round((h.commission / h.sales) * 1000) / 10 : null,
+      commission: dollars(h.commission),
+      settling: dollars(h.commissionSettling),
+    });
+  }
+  return rows;
 }
 
 /** One campaign's links on the Links page. `waiting` says why a live campaign has none yet; a masked link has
@@ -666,12 +662,17 @@ export interface CreatorLinkGroupView extends CreatorLinkGroup {
 export async function listCreatorLinkGroups(creatorId: string): Promise<CreatorLinkGroupView[]> {
   const c = await creatorFor(creatorId, true);
   if (!c) return EXAMPLE_GROUPS;
-  const [d, ens, links, w, book] = await Promise.all([
+  const [d, ens, links, w, book, [placed]] = await Promise.all([
     creatorMoneyDay(),
     creatorEnrolments(c.id),
     creatorLinks(c.id),
     creatorWindowFigures(c.id),
     creatorRuleBook(c.id),
+    db()
+      .select({ placement: creatorPlacements.placement })
+      .from(creatorPlacements)
+      .where(eq(creatorPlacements.creatorId, c.id))
+      .limit(1),
   ]);
   const live: CreatorLinkGroupView[] = [];
   const ended: CreatorLinkGroupView[] = [];
@@ -703,9 +704,14 @@ export async function listCreatorLinkGroups(creatorId: string): Promise<CreatorL
         }),
     };
     if (!isEnded && !shown.length) {
-      group.waiting = e.amazonReady
-        ? 'Your links are being made. They show here within a few minutes.'
-        : 'Waiting for ' + e.brand + ' to connect Amazon Ads. Your links show here as soon as it does.';
+      // the real reason, so nobody waits for links that can't come until they, AIC or the brand do something
+      group.waiting = !placed
+        ? 'Choose where you share your links on your Profile, under Placements. Your links are made as soon as you do.'
+        : !e.amazonReady
+          ? 'Waiting for ' + e.brand + ' to connect Amazon Ads. Your links show here as soon as it does.'
+          : !e.hasProduct
+            ? 'The AIC team is still adding this campaign’s product. Your links show here once it’s in.'
+            : 'Your links are being made, usually within a few minutes. If they aren’t here by tomorrow, tell the AIC team.';
     }
     (isEnded ? ended : live).push(group);
   }
@@ -840,11 +846,11 @@ async function statementDocs(c: CreatorRecord, rows: StatementRow[]): Promise<St
         finalThrough: s.status === 'open' && s.finalThrough ? shortDate(s.finalThrough) : undefined,
         finalSales: dollars(Number(s.salesBaseCents) - settlingCents),
         settlingSales: dollars(settlingCents),
-        notes: [],
+        notes: lines.some((l) => l.statementId === s.id && !l.placement) ? [HIDDEN_LINKS_NOTE] : [],
       },
       lines: lines
         .filter((l) => l.statementId === s.id)
-        .sort((a, b) => CREATOR_PLACE_ORDER.indexOf(a.placement) - CREATOR_PLACE_ORDER.indexOf(b.placement))
+        .sort((a, b) => lineOrder(a.placement) - lineOrder(b.placement))
         .map((l) => ({
           placement: l.placement,
           rate: l.rateBps / 100,
@@ -896,15 +902,13 @@ export async function getCreatorStats(
   creatorId: string,
 ): Promise<{ clicks: number; finalSales: number; earnedMonth: string; earned: number }> {
   const c = await mustCreator(creatorId);
-  const [d, w, extra, ret, links] = await Promise.all([
+  const [d, w, ret, links] = await Promise.all([
     creatorMoneyDay(),
     creatorWindowFigures(c.id),
-    creatorWindowUnsplit(c.id),
     retainerOf(c.id),
     creatorLinks(c.id),
   ]);
   const t = creatorTallyOf(w);
-  for (const x of extra.values()) addCreatorTally(t, x);
   const month = parseMonth(ret.month);
   const saved = await db()
     .select({ total: statements.totalCents })

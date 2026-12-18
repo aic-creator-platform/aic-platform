@@ -4921,7 +4921,7 @@ svg {
   border-top: 1px solid var(--c-line-soft);
   font-size: var(--t-body);
 }
-.m-board__rows .m-board__row:nth-child(-n + 4)::before {
+.m-board__rows .m-board__row.-tier::before {
   content: '';
   position: absolute;
   left: 0.8rem;
@@ -5085,7 +5085,7 @@ svg {
   .m-board__move {
     display: flex;
   }
-  .m-board__rows .m-board__row:nth-child(-n + 4)::before {
+  .m-board__rows .m-board__row.-tier::before {
     left: 1rem;
   }
 }
@@ -6560,6 +6560,10 @@ th[aria-sort='descending'] {
   font-size: var(--t-label);
   line-height: 2rem;
   text-wrap: pretty;
+}
+.a-field__help.-warn {
+  color: var(--c-settle);
+  font-weight: var(--w-mid);
 }
 .a-field__error {
   color: var(--c-fail);

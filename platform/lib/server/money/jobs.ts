@@ -81,7 +81,8 @@ export async function queueStatementRecompute(opts: {
   if (!isUuid(brandId)) throw new TypeError('not a brand id');
   const { timezone } = await getMoneySettings();
   const today = todayIn(timezone, opts.now ?? new Date());
-  const to = opts.to ?? today;
+  // a change from a day still to come (rates set for next month) is a range of its own, not a backwards one
+  const to = opts.to ?? (opts.from && opts.from > today ? opts.from : today);
   const from = opts.from ?? addDays(to, -30);
   if (!isRealDate(from) || !isRealDate(to) || from > to) throw new RangeError('not a day range');
   if (from > today) return [];

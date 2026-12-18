@@ -13,8 +13,9 @@ import {
   creators,
   PLACEMENTS,
   trackingLinks,
+  users,
 } from '@/db/schema';
-import { email, list, runAction, text } from '@/lib/server/action';
+import { list, runAction, text } from '@/lib/server/action';
 import { ensureLinks } from '@/lib/server/amazon/links';
 import { audit } from '@/lib/server/audit';
 import { db } from '@/lib/server/db';
@@ -86,6 +87,8 @@ export async function saveCreatorAccounts(f: Fields): Promise<Answer> {
         updatedAt: new Date(),
       } as const;
       await tx.update(creators).set(patch).where(eq(creators.id, creatorId));
+      if (input.display_name)
+        await tx.update(users).set({ name: input.display_name, updatedAt: new Date() }).where(eq(users.id, v.userId));
       await audit(tx, v, {
         action: 'creator.profile.update',
         entityType: 'creator',
@@ -172,10 +175,20 @@ export async function saveProfile(f: Fields): Promise<Answer> {
           .regex(/^[A-Za-z0-9._-]*$/, 'Use your handle as it appears on your profile.'),
       )
       .optional(),
-    payout_email: email('Enter the email your payouts go to.').optional(),
+    // left empty: not given yet (it doesn't stop the rest from saving)
+    payout_email: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .optional()
+      .transform((v) => v || undefined)
+      .pipe(z.email('Enter the email your payouts go to.').optional()),
     payout_method: z.enum(['paypal', 'wise', 'bank'], 'Choose how you’re paid.').optional(),
     placements: list(z.enum(CHOSEN_PLACEMENTS)).optional(),
   });
+  // everything is checked before anything is saved, so a mistake in one field never leaves half the form saved
+  const checked = await runAction('saveProfile', schema, f, async () => {});
+  if (!checked.ok) return checked;
   // placements changed on the profile go through the same save as onboarding (links for new placements follow)
   const placed = f.placements === undefined ? null : await saveCreatorPayout({ placements: f.placements });
   if (placed && !placed.ok) return placed;
@@ -191,6 +204,8 @@ export async function saveProfile(f: Fields): Promise<Answer> {
         updatedAt: new Date(),
       };
       await tx.update(creators).set(patch).where(eq(creators.id, creatorId));
+      if (input.name)
+        await tx.update(users).set({ name: input.name, updatedAt: new Date() }).where(eq(users.id, v.userId));
       await audit(tx, v, {
         action: 'creator.profile.update',
         entityType: 'creator',

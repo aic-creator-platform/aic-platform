@@ -7,7 +7,7 @@ import { Tab, TabPanel, Tabs } from '@/components/ui/Tabs';
 import type { TableData } from '@/lib/types';
 import { RangeKpis } from './_components/RangeKpis';
 import { TrendPeriods } from './_components/TrendPeriods';
-import { getTrends, listCohorts } from '@/lib/data';
+import { getTrendDays, getTrends, listCohorts } from '@/lib/data';
 import { requireArea } from '@/lib/server/viewer';
 import { db } from '@/lib/server/db';
 import { brands as brandsTable } from '@/db/schema';
@@ -64,7 +64,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
     .orderBy(asc(brandsTable.name));
   const asked = (await searchParams).brand;
   const brand = all.find((b) => b.slug === (Array.isArray(asked) ? asked[0] : asked)) ?? null;
-  const [weekly, monthly, cohorts] = await Promise.all([
+  const [days, weekly, monthly, cohorts] = await Promise.all([
+    getTrendDays(brand?.id ?? null),
     getTrends('weekly', brand?.id ?? null),
     getTrends('monthly', brand?.id ?? null),
     listCohorts(),
@@ -92,7 +93,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
                 <p className="o-pageHead__intro -flush">
                   Sales, clicks and creator earnings by week, across all brands or for one.
                 </p>
-                <RangeKpis weekly={weekly} monthly={monthly} />
+                <RangeKpis days={days} />
                 <TrendPeriods
                   brandSelect={<BrandFilter brands={all} value={brand?.slug ?? 'all'} />}
                   weekly={<Trends data={weekly} label={'Weekly trends, ' + who} lead="Week" />}

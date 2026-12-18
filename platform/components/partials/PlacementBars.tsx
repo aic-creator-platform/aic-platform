@@ -4,17 +4,19 @@
    Figures come from getBrandOverview (lib/data/brand.ts). */
 import { Money } from '@/components/ui/Money';
 import { count, dollars, moneyText, sum } from '@/lib/format';
+import { HIDDEN_LINKS_WHY } from '@/lib/placements';
 import type { OverviewPlacement } from '@/lib/types';
 
-const ICON = { mc: 'i-chat', mcg: 'i-chart', lib: 'i-bio', fb: 'i-tap' } as const;
+const ICON = { mc: 'i-chat', mcg: 'i-chart', lib: 'i-bio', fb: 'i-tap', hid: 'i-link' } as const;
 
 /** last 30 days, final view: share of final sales, bar width in tenths of the best placement, sales per click */
 function figures(places: OverviewPlacement[]) {
   const total = sum(places.map((p) => p.fin));
   const max = Math.max(...places.map((p) => p.fin));
   /* a brand with no final sales yet: shares and bars read 0, never NaN */
-  const per = (p: OverviewPlacement) => (p.clicks ? p.fin / p.clicks : 0);
-  const perClick = places.slice().sort((a, b) => per(b) - per(a));
+  const per = (p: OverviewPlacement) => (p.finClicks ? p.fin / p.finClicks : 0);
+  /* real placements that were used: links under 10 clicks are a mix of them */
+  const perClick = places.filter((p) => p.id !== 'hid' && p.finClicks > 0).sort((a, b) => per(b) - per(a));
   const best = perClick[0],
     worst = perClick[perClick.length - 1];
   const mid = (name: string) => (name === 'Link-in-bio' ? 'link-in-bio' : name);
@@ -24,16 +26,17 @@ function figures(places: OverviewPlacement[]) {
       share: total ? Math.round((p.fin / total) * 100) : 0,
       bar: '-v' + (max ? Math.round((p.fin / max) * 10) * 10 : 0),
     })),
-    foot: !total
-      ? 'Sales per click shows here once sales are final.'
-      : best.name +
-        ' earns ' +
-        moneyText(per(best)) +
-        ' in sales per click, against ' +
-        moneyText(per(worst)) +
-        ' for ' +
-        mid(worst.name) +
-        '.',
+    foot:
+      (!total || perClick.length < 2
+        ? 'Sales per click shows here once sales are final.'
+        : best.name +
+          ' earns ' +
+          moneyText(per(best)) +
+          ' in sales per click, against ' +
+          moneyText(per(worst)) +
+          ' for ' +
+          mid(worst.name) +
+          '.') + (places.some((p) => p.id === 'hid') ? ' ' + HIDDEN_LINKS_WHY : ''),
   };
 }
 

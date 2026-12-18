@@ -145,6 +145,7 @@ export async function ensureLinks(
   // ended before a platform link replaces it) or by a tag already made for it (a tag can't be made twice)
   const existing = await q
     .select({
+      id: trackingLinks.id,
       placement: trackingLinks.placement,
       campaignId: trackingLinks.campaignId,
       creatorId: trackingLinks.creatorId,
@@ -163,6 +164,33 @@ export async function ensureLinks(
         ),
       ),
     );
+  // a creator who left and is back: the links they had end with them, and a tag can't be made twice, so theirs start
+  // working again (unless another live link has taken the slot since)
+  const back = existing.filter(
+    (l) =>
+      l.endedAt &&
+      l.campaignId === campaignId &&
+      l.creatorId === creatorId &&
+      l.a === row.aaCampaignId &&
+      l.b === row.aaAdgroupId &&
+      placements.includes(l.placement) &&
+      l.code === PLACEMENT_CODE[l.placement] &&
+      !existing.some(
+        (o) => !o.endedAt && o.campaignId === campaignId && o.creatorId === creatorId && o.placement === l.placement,
+      ),
+  );
+  if (back.length) {
+    await q
+      .update(trackingLinks)
+      .set({ endedAt: null })
+      .where(
+        inArray(
+          trackingLinks.id,
+          back.map((l) => l.id),
+        ),
+      );
+    for (const l of back) l.endedAt = null;
+  }
   const covered = (p: Placement) =>
     existing.some(
       (l) =>
@@ -259,11 +287,14 @@ export async function ensureLinks(
   }
 
   const rows: (typeof trackingLinks.$inferInsert)[] = [];
+  /* placements whose publisher Amazon gave no template for: the others still get their links */
+  const lacking: Placement[] = [];
   for (const p of ready) {
     const template = templates.get(cacheKey(publisherOf(p)!));
     if (!template) {
       console.warn(`[amazon] links for brand ${row.brandId}: no template tag for publisher ${publisherOf(p)}`);
-      return answer('amazon-error', AMAZON_LINK_FAILED, missing);
+      lacking.push(p);
+      continue;
     }
     let url: string;
     try {
@@ -318,7 +349,8 @@ export async function ensureLinks(
     }
     return made.length;
   };
-  const created = isTransaction(q) ? await write(q as Tx) : await db().transaction(write);
+  const created = !rows.length ? 0 : isTransaction(q) ? await write(q as Tx) : await db().transaction(write);
+  if (lacking.length) return answer('amazon-error', AMAZON_LINK_FAILED, [...lacking, ...noPublisher], created);
 
   if (noPublisher.length) {
     return answer(
@@ -355,8 +387,8 @@ export async function ensureBrandLinks(
     out.created += r.created;
     if (r.waiting.length) out.waiting++;
     if (r.status === 'amazon-error' || r.status === 'invalid') out.problems++;
-    // the brand's connection is the same for every enrolment: stop at the first Amazon failure
-    if (r.status === 'amazon-error' || r.status === 'waiting-for-amazon') break;
+    // the brand's connection is the same for every enrolment: stop once Amazon can't be reached for it at all
+    if (r.status === 'waiting-for-amazon' || (r.status === 'amazon-error' && !templates.size)) break;
   }
   return out;
 }

@@ -216,18 +216,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                           <small>
                             <span className="a-amount -settling">{moneyText(p.commissionSettling)}</span> settling
                           </small>
-                        ) : p.salesNoLink > 0 ? null : (
+                        ) : (
                           <small>All final</small>
                         )}
                       </div>
                     </dl>
-                    {p.salesNoLink > 0 && (
-                      <p className="m-campNote">
-                        {'Commission on ' +
-                          moneyText(p.salesNoLink) +
-                          ' of sales is waiting for Amazon to show which link made them. It shows a link’s own figures from 10 clicks.'}
-                      </p>
-                    )}
                     <a className="a-link m-campPerf__more" href={ROUTES.creatorStatements}>
                       Your statements
                     </a>

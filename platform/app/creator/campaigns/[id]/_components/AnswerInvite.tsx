@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { useToast } from '@/components/providers/ToastProvider';
 import { submit } from '@/lib/actions';
 import { answerInvite } from '@/lib/actions/forms';
+import { ROUTES } from '@/lib/routes';
 
 export function AnswerInvite({ campaignId, campaign }: { campaignId: string; campaign: string }) {
   const toast = useToast();
@@ -18,6 +19,8 @@ export function AnswerInvite({ campaignId, campaign }: { campaignId: string; cam
     setBusy(false);
     if (!ok) return;
     toast(answer === 'accept' ? 'You’ve joined ' + campaign + '. Your links are being made.' : 'Invite declined.');
+    // a declined campaign has no page of its own any more
+    if (answer === 'decline') router.push(ROUTES.creatorCampaigns);
     router.refresh();
   };
   return (

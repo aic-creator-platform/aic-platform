@@ -27,14 +27,8 @@ import {
   type Period,
 } from './periods';
 
-import { PLACEMENT_ORDER } from '@/lib/placements';
+import { PLACEMENT_ORDER, placementName } from '@/lib/placements';
 export { PLACEMENT_ORDER };
-export const PLACE_NAMES: Record<PlacementKind, string> = {
-  manychat: 'ManyChat',
-  'manychat-growth': 'ManyChat growth',
-  'link-in-bio': 'Link-in-bio',
-  'facebook-bio-button': 'Facebook bio button',
-};
 
 export interface ReportClock {
   /** YYYY-MM-DD in the money timezone */
@@ -77,24 +71,27 @@ async function dailyTotals(brandId: string, from: string, to: string, base: Repo
   return new Map(rows.map((r) => [r.day, { clicks: num(r.clicks), sales: num(r.sales) }]));
 }
 
-/** per placement: clicks, final and settling sales (cents) */
+/** Per placement: clicks, final and settling sales (cents). Ends with a row with no placement when Amazon reports
+    figures it hasn't put on one link (links under 10 clicks), so the rows always add up to the brand's total. */
 async function placementTotals(brandId: string, from: string, to: string, clock: ReportClock) {
   const rows = (await db().execute(sql`
-    select l.placement::text as placement, coalesce(sum(m.clicks), 0)::bigint as clicks,
+    select m.placement::text as placement, coalesce(sum(m.clicks), 0)::bigint as clicks,
       coalesce(sum(case when m.day <= ${clock.lastFinal}::date then ${salesCol(clock.base)} else 0 end), 0)::bigint as final,
       coalesce(sum(case when m.day > ${clock.lastFinal}::date then ${salesCol(clock.base)} else 0 end), 0)::bigint as settling
-    from link_daily_metrics m join tracking_links l on l.id = m.link_id
-    where l.brand_id = ${brandId} and m.day between ${from}::date and ${to}::date and m.day < ${clock.today}::date
-    group by l.placement`)) as unknown as {
-    placement: PlacementKind;
+    from all_daily_metrics m
+    where m.brand_id = ${brandId} and m.day between ${from}::date and ${to}::date and m.day < ${clock.today}::date
+    group by m.placement`)) as unknown as {
+    placement: PlacementKind | null;
     clicks: string;
     final: string;
     settling: string;
   }[];
-  return PLACEMENT_ORDER.map((p) => {
+  const row = (p: PlacementKind | null) => {
     const r = rows.find((x) => x.placement === p);
     return { placement: p, clicks: num(r?.clicks), final: num(r?.final), settling: num(r?.settling) };
-  });
+  };
+  const hidden = row(null);
+  return [...PLACEMENT_ORDER.map((p) => row(p)), ...(hidden.clicks || hidden.final || hidden.settling ? [hidden] : [])];
 }
 
 /** creators by sales over the days (cents), highest first */
@@ -178,6 +175,7 @@ export async function monthlyReportData(
     final: dollars(places.reduce((a, x) => a + x.final, 0)),
     settling: dollars(places.reduce((a, x) => a + x.settling, 0)),
     settlingFrom: dayLabel(settlingFrom),
+    allFinal: p.to <= clock.lastFinal,
     places: places.map((x) => ({
       placement: x.placement,
       clicks: x.clicks,
@@ -188,10 +186,10 @@ export async function monthlyReportData(
   };
 }
 
-export type StatementState = 'Settling' | 'Approved' | 'Locked' | 'Paid';
+export type StatementState = 'Settling' | 'Final' | 'Approved' | 'Locked' | 'Paid';
 const STATE: Record<string, StatementState> = {
   open: 'Settling',
-  final: 'Settling',
+  final: 'Final',
   approved: 'Approved',
   locked: 'Locked',
   paid: 'Paid',
@@ -266,14 +264,15 @@ export async function brandReportData(brandId: string, p: Period, clock: ReportC
       commission: dollars(weekly ? full * share(c.sales, monthC) : full),
     };
   });
-  const placeCommission = (pl: PlacementKind) =>
+  const placeCommission = (pl: PlacementKind | null) =>
     lines.filter((l) => l.placement === pl).reduce((a, l) => a + num(l.amount), 0);
-  const placeRows = places.map((x, i) => {
+  const placeRows = places.map((x) => {
     const full = placeCommission(x.placement);
-    const monthP = monthPlaces[i].final + monthPlaces[i].settling;
+    const inMonth = monthPlaces.find((y) => y.placement === x.placement);
+    const monthP = inMonth ? inMonth.final + inMonth.settling : 0;
     return {
       placement: x.placement,
-      name: PLACE_NAMES[x.placement],
+      name: placementName(x.placement),
       clicks: x.clicks,
       sales: dollars(x.final),
       settling: dollars(x.settling),
@@ -281,7 +280,7 @@ export async function brandReportData(brandId: string, p: Period, clock: ReportC
     };
   });
 
-  const states: StatementState[] = ['Settling', 'Approved', 'Locked', 'Paid'];
+  const states: StatementState[] = ['Settling', 'Final', 'Approved', 'Locked', 'Paid'];
   const stateRows = states
     .map((status) => {
       const of = stmts.filter((s) => STATE[s.status] === status);

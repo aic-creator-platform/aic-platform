@@ -4,10 +4,13 @@
    creators board; Export CSV and Share report.
 
    The toggle, the tiles and the URL answer at once. The figures fade out, change and fade back (180ms), so
-   during a swap the sections keep showing the view and range they had (`swap` holds them). */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+   during a swap the sections keep showing the view they had (`swap` holds it).
+
+   The days chosen are in the address (?from=, ?to=, ?vs=): the server reads the figures for exactly those days, and
+   the old ones stay, faded, with their own dates on them until the new ones arrive. */
+import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import { PanelTrigger } from '@/components/chrome/Panels';
-import { useOfferDateRange } from '@/components/providers/DateRangeProvider';
+import { useDateRange, useOfferDateRange } from '@/components/providers/DateRangeProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Icon } from '@/components/ui/Icon';
 import { Seg } from '@/components/ui/Seg';
@@ -15,7 +18,7 @@ import { Dropdown } from '@/components/ui/Dropdown';
 import { useRouter } from 'next/navigation';
 import { copyText, downloadText, toCsv } from '@/lib/client/files';
 import { prefersReducedMotion } from '@/lib/hooks/useMedia';
-import { addDays, windowStart } from '@/lib/range';
+import { addDays, presetSpan, rangeOf } from '@/lib/range';
 import { replaceSearch, useSearchParam } from '@/lib/hooks/useUrl';
 import { overviewFor, type Metric, type Place, type View } from '@/lib/overview';
 import type { BrandOverviewData } from '@/lib/types';
@@ -32,6 +35,8 @@ export function BrandOverview({ data, legend }: { data: BrandOverviewData; legen
   const toast = useToast();
   const router = useRouter();
   const range = useOfferDateRange();
+  const { compare, setRange, setCompare } = useDateRange();
+  const [loading, startLoading] = useTransition();
   const param = useSearchParam('view');
   const [picked, setPicked] = useState<View | null>(null);
   const view: View = picked ?? (isView(param) ? param : 'final');
@@ -39,14 +44,14 @@ export function BrandOverview({ data, legend }: { data: BrandOverviewData; legen
   const [place, setPlace] = useState<Place>('all');
 
   /* what the figure, tiles, chart, placements and board show while a swap is under way */
-  const [swap, setSwap] = useState<{ view: View; range: number } | null>(null);
+  const [swap, setSwap] = useState<View | null>(null);
   const [chartSwap, setChartSwap] = useState<Metric | null>(null);
   const timers = useRef({ swap: 0, chart: 0 });
-  const shownView = swap?.view ?? view;
-  const shownRange = swap?.range ?? range.days;
-  const o = overviewFor(data, shownRange);
+  const shownView = swap ?? view;
+  const o = overviewFor(data);
+  const fading = swap !== null || loading;
 
-  function startSwap(from: { view: View; range: number }) {
+  function startSwap(from: View) {
     if (prefersReducedMotion()) return;
     setSwap((s) => s ?? from);
     window.clearTimeout(timers.current.swap);
@@ -54,7 +59,7 @@ export function BrandOverview({ data, legend }: { data: BrandOverviewData; legen
   }
 
   function chooseView(v: View) {
-    startSwap({ view, range: range.days });
+    startSwap(view);
     setPicked(v);
     replaceSearch({ view: v === 'final' ? null : v });
   }
@@ -69,19 +74,44 @@ export function BrandOverview({ data, legend }: { data: BrandOverviewData; legen
     setMetric(m);
   }
 
-  /* a new date range redraws everything; Last 7 and Last 14 days have nothing final, so they open on Settling */
-  const lastRange = useRef(range.days);
+  /* The address and the date picker say the same thing. When the figures change (the first paint, Back), the picker
+     takes their days; when the picker changes, the address asks for its days. Last 7 and Last 14 days have nothing
+     final, so they open on Settling. */
+  const had = [data.span.start, data.span.end, data.compare].join('|');
+  const wants = [range.start, range.end, compare].join('|');
+  const seen = useRef({ had: '', wants: '' });
   useEffect(() => {
-    if (range.days === lastRange.current) return;
-    const before = { view, range: lastRange.current };
-    lastRange.current = range.days;
-    startSwap(before);
-    if (view === 'final' && overviewFor(data, range.days).noneFinal) {
-      setPicked('settling');
-      replaceSearch({ view: 'settling' });
+    if (had !== seen.current.had) {
+      seen.current = { had, wants: had };
+      if (wants !== had) {
+        setRange(rangeOf(data.span));
+        setCompare(data.compare);
+      }
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only when the range changes
-  }, [range.days]);
+    if (wants === seen.current.wants) return;
+    seen.current.wants = wants;
+    if (wants === had) return;
+    const u = new URL(window.location.href);
+    const usual = presetSpan('last30');
+    if (range.start === usual.start && range.end === usual.end) {
+      u.searchParams.delete('from');
+      u.searchParams.delete('to');
+    } else {
+      u.searchParams.set('from', range.start);
+      u.searchParams.set('to', range.end);
+    }
+    if (compare === 'previous') u.searchParams.delete('vs');
+    else u.searchParams.set('vs', compare);
+    /* a day is final 14 full days after it: nothing in the range is when its first day isn't */
+    const settling = view === 'final' && range.start > addDays(usual.end, -14);
+    if (settling) u.searchParams.set('view', 'settling');
+    startLoading(() => {
+      if (settling) setPicked('settling');
+      router.push(u.pathname + u.search + u.hash, { scroll: false });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the figures' days or the picker's change
+  }, [had, wants]);
 
   useEffect(() => {
     const t = timers.current;
@@ -93,17 +123,17 @@ export function BrandOverview({ data, legend }: { data: BrandOverviewData; legen
 
   function exportCsv() {
     const rows: (string | number)[][] = [];
-    for (let i = o.from; i < 30; i++) {
+    for (let i = 0; i < o.range; i++) {
       const s = data.series;
       rows.push([
-        addDays(windowStart(), i),
+        addDays(data.span.start, i),
         s.clicks[i],
         s.dpv[i],
         s.atc[i],
         s.purchases[i],
         s.units[i],
         s.sales[i].toFixed(2),
-        i < data.finalDays ? 'Final' : 'Settling, day ' + (30 - i) + ' of 14',
+        i < data.finalDays ? 'Final' : 'Settling, day ' + o.age(i) + ' of 14',
       ]);
     }
     const head = 'Date,Clicks,Detail page views,Add to carts,Purchases,Units sold,Sales,Status';
@@ -111,9 +141,18 @@ export function BrandOverview({ data, legend }: { data: BrandOverviewData; legen
     toast('Your CSV is downloading.');
   }
 
+  /** this report's address with its days written out, so it shows the same figures whenever it is opened */
+  function shareUrl(): string {
+    const u = new URL(window.location.href);
+    u.searchParams.delete('as');
+    u.searchParams.set('from', data.span.start);
+    u.searchParams.set('to', data.span.end);
+    return u.href;
+  }
+
   async function share() {
     toast(
-      (await copyText(window.location.href))
+      (await copyText(shareUrl()))
         ? 'Report link copied.'
         : "The link didn't copy. Copy it from your browser's address bar.",
     );
@@ -151,7 +190,7 @@ export function BrandOverview({ data, legend }: { data: BrandOverviewData; legen
           className="o-overviewHead__range"
           aria-label={'Date range, ' + range.label.toLowerCase()}
         >
-          <span>{range.dates}</span>
+          <span>{o.dates}</span>
           <Icon name="i-chev" />
         </PanelTrigger>
         <div className="o-overviewHead__actions">
@@ -172,9 +211,9 @@ export function BrandOverview({ data, legend }: { data: BrandOverviewData; legen
           </button>
         </div>
       </div>
-      <OverviewFigure o={o} daily={data.series.sales} shownView={shownView} swapping={!!swap} />
+      <OverviewFigure o={o} daily={data.series.sales} shownView={shownView} swapping={fading} />
       <FunnelTiles o={o} view={shownView} metric={metric} onMetric={chooseMetric} />
-      <OverviewChart o={o} view={shownView} metric={chartSwap ?? metric} swapping={!!swap || chartSwap !== null} />
+      <OverviewChart o={o} view={shownView} metric={chartSwap ?? metric} swapping={fading || chartSwap !== null} />
       <details className="s-details">
         <summary>
           <span className="s-details__btn">

@@ -21,3 +21,14 @@ export function countBy(t: TableData, col: string): Record<string, number> {
   });
   return out;
 }
+
+/** a column's rows as a menu's choices: the name shown, the id sent. Two rows with one name are told apart by it. */
+export function choices(t: TableData, label: string, value: string): { value: string; label: string }[] {
+  const li = t.head.indexOf(label);
+  const vi = t.head.indexOf(value);
+  if (li < 0 || vi < 0) throw new Error('no column ' + (li < 0 ? label : value));
+  const same = countBy(t, label);
+  return t.rows
+    .map((r) => ({ value: r[vi], label: same[r[li]] > 1 ? r[li] + ' (' + r[vi] + ')' : r[li] }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}

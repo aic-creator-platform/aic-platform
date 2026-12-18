@@ -146,7 +146,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
                 <h2 className="m-inviteCard__title" tabIndex={-1}>
                   You&apos;re in
                 </h2>
-                <p className="m-inviteCard__text">{'Your ' + inv.campaign + ' links are ready.'}</p>
+                <p className="m-inviteCard__text">
+                  {'You’ve joined ' +
+                    inv.campaign +
+                    '. Your links are being made and show on your Links page in a few minutes.'}
+                </p>
                 <a className="a-button -primary" href={ROUTES.creatorLinks}>
                   See your links
                   <Icon name="i-arrow" className="a-svg a-button__arrow" />

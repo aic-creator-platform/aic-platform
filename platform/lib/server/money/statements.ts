@@ -5,6 +5,8 @@
    - one SQL query adds up the month's sales per campaign, placement, the rules in force (creator's campaign terms,
      creator, campaign, brand, platform) and settling or final, so the work grows with the number of links, not days;
    - pickRates() prices each sum; lines group by placement and rate, each rounded once (half up, in cents);
+   - sales on links Amazon still hides (under 10 clicks) are the creator's too: their own line, with no placement, at
+     the lowest rate of the links they could have come from (hidden.ts);
    - retainers follow the creator's active campaigns that month (lib/server/money/rules.ts);
    - statements are written in transactions of up to 1,000, as open or final by the 14-day window, with the line
      snapshot, finalThrough, settlingSalesCents and computedAt, and one audit row per statement whose total changed
@@ -22,6 +24,7 @@ import { ActionError, type Viewer } from '../viewer';
 import { auditMany } from './bulk';
 import { getMoneySettings, type MoneySettings } from './config';
 import { monthLabel, monthWindow, todayIn, type MonthWindow } from './dates';
+import { hiddenRateBps, hiddenRows } from './hidden';
 import { addCents, commissionCents, toCents } from './maths';
 import { activeKey, loadRuleBook, pickRates, type ActiveCampaigns, type Placement } from './rules';
 import { jsonRows, uuidArray } from './sqlx';
@@ -32,7 +35,8 @@ export interface Pair {
 }
 
 export interface LineFigures {
-  placement: Placement;
+  /** null: links Amazon hides until they have 10 clicks (hidden.ts) */
+  placement: Placement | null;
   rateBps: number;
   baseCents: number;
   amountCents: number;
@@ -60,6 +64,8 @@ const PLACEMENT_ORDER: Record<Placement, number> = {
   'link-in-bio': 2,
   'facebook-bio-button': 3,
 };
+/** the line with no placement comes last */
+const orderOf = (p: Placement | null) => (p ? PLACEMENT_ORDER[p] : 4);
 const CHUNK = 1_000;
 
 const unique = (xs: string[]) => [...new Set(xs)];
@@ -205,6 +211,16 @@ export async function workOutFigures(
     }
     return f;
   };
+  const addSales = (p: Pair, placement: Placement | null, rate: number, cents: number, settling: boolean) => {
+    const f = entry(p);
+    f.salesBaseCents = addCents(f.salesBaseCents, cents);
+    if (settling) f.settlingSalesCents = addCents(f.settlingSalesCents, cents);
+    const lines = lineMaps.get(pairKey(p))!;
+    const lk = (placement ?? 'hidden') + ':' + rate;
+    const line = lines.get(lk) ?? { placement, rateBps: rate, baseCents: 0, amountCents: 0 };
+    line.baseCents = addCents(line.baseCents, cents);
+    lines.set(lk, line);
+  };
 
   for (const r of rows) {
     const p = { creatorId: r.creator_id, brandId: r.brand_id };
@@ -223,16 +239,21 @@ export async function workOutFigures(
       brand,
       platform,
     });
-    const rate = terms.rates[r.placement];
-    const cents = toCents(r.base);
-    const f = entry(p);
-    f.salesBaseCents = addCents(f.salesBaseCents, cents);
-    if (r.settling) f.settlingSalesCents = addCents(f.settlingSalesCents, cents);
-    const lines = lineMaps.get(pairKey(p))!;
-    const lk = r.placement + ':' + rate;
-    const line = lines.get(lk) ?? { placement: r.placement, rateBps: rate, baseCents: 0, amountCents: 0 };
-    line.baseCents = addCents(line.baseCents, cents);
-    lines.set(lk, line);
+    addSales(p, r.placement, terms.rates[r.placement], toCents(r.base), r.settling);
+  }
+
+  // sales on links Amazon still hides: few rows, so each is priced on its own day from the rules already loaded
+  const hidden = await hiddenRows(q, {
+    from: first,
+    to: last,
+    base: settings.base,
+    brandIds,
+    creatorIds,
+    salesOnly: true,
+  });
+  for (const h of hidden) {
+    if (wanted && !wanted.has(pairKey(h))) continue;
+    addSales(h, null, hiddenRateBps(book.ratesFor(h).rates, h.could), h.baseCents, h.day >= win.settlingFrom);
   }
 
   for (const r of book.retainers(first, active)) {
@@ -246,7 +267,7 @@ export async function workOutFigures(
     f.lines = [...lineMaps.get(key)!.values()]
       .filter((l) => l.baseCents !== 0)
       .map((l) => ({ ...l, amountCents: commissionCents(l.baseCents, l.rateBps) }))
-      .sort((a, b) => PLACEMENT_ORDER[a.placement] - PLACEMENT_ORDER[b.placement] || b.rateBps - a.rateBps);
+      .sort((a, b) => orderOf(a.placement) - orderOf(b.placement) || b.rateBps - a.rateBps);
     f.commissionCents = f.lines.reduce((s, l) => addCents(s, l.amountCents), 0);
     f.retainerCents = book.retainerFor({
       creatorId: f.creatorId,

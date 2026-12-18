@@ -1,6 +1,6 @@
 /* AIC Creator Platform: telling people when a brand's Amazon data stops arriving. One alert per brand, per kind,
-   per day: a Discord message ('sync-fail'), an email to the sync-alerts recipients, and a bell notification for
-   every admin (and, when the brand must reconnect, for the brand's own team). Queued inside the caller's
+   per day: a Discord message ('sync-fail'), an email to the sync-alerts recipients (every admin while none are
+   chosen), and a bell notification for every admin (and, when the brand must reconnect, for the brand's own team). Queued inside the caller's
    transaction, so an alert exists only if the failure it reports was recorded. */
 import 'server-only';
 import { and, eq, gte, isNull } from 'drizzle-orm';
@@ -52,9 +52,14 @@ export async function alertAmazonProblem(tx: Tx, a: AlertInput): Promise<void> {
 
   await queueDiscord(tx, { event: 'sync-fail', title, lines, url: base + '/admin/sync' }, key + ':discord');
 
+  const admins = await tx
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(and(eq(users.role, 'admin'), isNull(users.deactivatedAt)));
   const alerts = await getSetting('sync-alerts');
   if (alerts.enabled) {
-    for (const to of alerts.recipients) {
+    // nobody chosen yet: the admins, so a failing sync never goes unnoticed
+    for (const to of alerts.recipients.length ? alerts.recipients : admins.map((u) => u.email)) {
       const email = noticeEmail(to, title, lines, { label: 'Open sync monitoring', href: base + '/admin/sync' });
       // the dedupe key is stored in plain text, so it names the recipient by a short hash, never the address
       await queueEmail(tx, email, key + ':email:' + (await hashToken(to.toLowerCase())).slice(0, 16));
@@ -62,10 +67,6 @@ export async function alertAmazonProblem(tx: Tx, a: AlertInput): Promise<void> {
   }
 
   const note = { title, body: a.message, href: '/admin/sync' };
-  const admins = await tx
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.role, 'admin'), isNull(users.deactivatedAt)));
   for (const u of admins) await notifyOnce(tx, u.id, dayStart, note);
 
   if (expired) {

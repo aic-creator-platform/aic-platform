@@ -157,6 +157,8 @@ export interface Notification {
 export interface TableData {
   head: string[];
   rows: string[][];
+  /** a sentence under the table: what its rows can't show */
+  note?: string;
 }
 
 /** Daily series for the charts, Nov 3 to Dec 2 (30 days); days from finalDays on are still settling. */
@@ -175,13 +177,15 @@ export interface EarningsSeries {
   finalDays: number;
 }
 
-/** the overview's short key per placement (mcg: ManyChat growth) */
-export type PlaceKey = 'mc' | 'mcg' | 'lib' | 'fb';
+/** the overview's short key per placement (mcg: ManyChat growth; hid: links Amazon still hides, under 10 clicks) */
+export type PlaceKey = 'mc' | 'mcg' | 'lib' | 'fb' | 'hid';
 
 export interface OverviewPlacement {
   id: PlaceKey;
   name: string;
   clicks: number;
+  /** the clicks on final days: final sales per click counts these */
+  finClicks: number;
   fin: number;
   rep: number;
   proj: number;
@@ -197,30 +201,39 @@ export interface OverviewCreator {
   rep: PerPlace;
   proj: PerPlace;
   clk: PerPlace;
+  /** purchases: final, and still settling */
+  buyFin: PerPlace;
+  buyRep: PerPlace;
+  /** sales in as many days ending a week earlier: what was final then, and everything (the Move column) */
+  thenFin: PerPlace;
+  thenAll: PerPlace;
   form: Record<'all' | PlaceKey, number[]>;
 }
 
-/** Everything the brand overview redraws from: series per metric, placements, top creators. */
+/** Everything the brand overview shows for the days chosen: series per metric, placements, top creators. */
 export interface BrandOverviewData {
   brandId: string;
+  /** the first and last day, YYYY-MM-DD */
+  span: { start: string; end: string };
+  /** days from the last day shown to today (1: the range ends yesterday) */
+  sinceEnd: number;
+  /** what the changes compare with, and those days ("Oct 4 to Nov 2"; '' for no comparison) */
+  compare: 'previous' | 'lastMonth' | 'none';
+  compareDates: string;
   finalDays: number;
   days: string[];
   series: Record<'clicks' | 'dpv' | 'atc' | 'purchases' | 'units' | 'sales', number[]>;
   projected: Record<'dpv' | 'atc' | 'purchases' | 'units' | 'sales', number[]>;
   placements: OverviewPlacement[];
   creators: OverviewCreator[];
-  /** last week's position for each of this week's positions, per placement chip */
-  lastWeek: Record<'all' | PlaceKey, number[]>;
   /** the brand's campaigns for the filter, and the one shown (null: all of them) */
   campaigns?: { slug: string; name: string }[];
   campaign?: string | null;
-  /** stand-in average order value, turns creator sales into purchases */
-  aov: number;
   imageBase: string;
   creatorHref: string;
   csvName: string;
-  /** percent change on the previous 30 days, final figures (clicks at the click) */
-  change30: Record<'clicks' | 'dpv' | 'atc' | 'purchases' | 'units' | 'sales', number>;
+  /** percent change on the comparison, over final days (clicks: every day); null when there is nothing to compare */
+  change: Record<'clicks' | 'dpv' | 'atc' | 'purchases' | 'units' | 'sales', number | null>;
   /** creators on the brand's campaigns */
   creatorCount: number;
   /** the six weeks of the Form column, oldest first */
@@ -284,11 +297,13 @@ export interface CreatorEarningsSummary {
   settling: number;
 }
 
-/** One placement's commission for the creator, last 30 days; settling is the part still inside the 14-day window. */
+/** One placement's commission for the creator, last 30 days; settling is the part still inside the 14-day window.
+    The row with no placement holds links Amazon still hides (under 10 clicks). */
 export interface CreatorPlacementEarning {
-  placement: PlacementKind;
+  placement: PlacementKind | null;
   clicks: number;
-  rate: number;
+  /** null: no sales on it, so no rate applies yet */
+  rate: number | null;
   commission: number;
   settling: number;
 }
@@ -340,7 +355,8 @@ export interface StatementDoc {
   expectedPayout?: string;
   /** how the sales base splits by status: final sales through finalThrough, the rest still settling */
   basis?: { period: string; finalThrough?: string; finalSales: number; settlingSales: number; notes: string[] };
-  lines: { placement: PlacementKind; rate: number; base: number; amount: number }[];
+  /** placement null: sales on links Amazon still hides (under 10 clicks) */
+  lines: { placement: PlacementKind | null; rate: number; base: number; amount: number }[];
   retainer?: number;
   adjustments: { label: string; amount: number }[];
   total: number;
@@ -395,7 +411,7 @@ export interface WeeklyReportData {
   sinceDays: string[];
   settling: number;
   settlingDays: { from: string; to: string };
-  places: { placement: PlacementKind; clicks: number; sales: number }[];
+  places: { placement: PlacementKind | null; clicks: number; sales: number }[];
   top: { name: string; sales: number };
 }
 
@@ -406,7 +422,9 @@ export interface MonthlyReportData {
   final: number;
   settling: number;
   settlingFrom: string;
-  places: { placement: PlacementKind; clicks: number; sales: number; settling: number }[];
+  /** every day of the month is final (a month can have nothing settling yet and still be open) */
+  allFinal: boolean;
+  places: { placement: PlacementKind | null; clicks: number; sales: number; settling: number }[];
   top: { name: string; sales: number }[];
 }
 
@@ -449,7 +467,15 @@ export interface AdminOverviewData {
   failed: { brand: string; brandId: string; failedAt: string; lastGood: string } | null;
   synced: { brand: string; ago: string }[];
   syncedMore: number;
-  action: { applications: number; toLock: number; toLockMonth: string; notConnected: number; failedSyncs: number };
+  action: {
+    applications: number;
+    toLock: number;
+    toLockMonth: string;
+    /** "2026-11", for the Statements page */
+    toLockKey: string;
+    notConnected: number;
+    failedSyncs: number;
+  };
 }
 
 export type StatementStatus = 'Settling' | 'Final' | 'Approved' | 'Locked' | 'Paid';
@@ -472,6 +498,8 @@ export interface StatementMonths {
 /** One creator's commission rule as the rules screen edits it (rates are percents of final sales). */
 export interface CommissionRuleView {
   creator: string;
+  /** what it is for: "Winter glow, Haverly Skin", or the brand alone for every campaign of it */
+  scope?: string;
   rates: { mc: number; mcg: number; lib: number; fb: number };
   retainer: number;
 }
@@ -614,8 +642,6 @@ export interface CreatorCampaign extends CampaignBrief {
     salesSettling: number;
     commission: number;
     commissionSettling: number;
-    /** the part of sales Amazon hasn't tied to one link yet, so no commission is worked out on it */
-    salesNoLink: number;
   } | null;
 }
 
@@ -630,10 +656,8 @@ export interface CreatorKpis {
   salesSettling: number;
   commission: number;
   commissionSettling: number;
-  /** the part of clicks and sales Amazon hasn't tied to one link yet (a link under 10 clicks), counted above.
-      Commission waits for it: each link has its own rate */
-  clicksNoLink: number;
-  salesNoLink: number;
+  /** their links are being used, but Amazon shows no figures yet: it starts at 10 clicks */
+  waiting: boolean;
 }
 
 /** The next payout the creator can expect, from their statements. */

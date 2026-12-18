@@ -24,6 +24,7 @@ const weekly: WeeklyReportData = {
 };
 
 const monthly: MonthlyReportData = {
+  allFinal: false,
   brand: 'Haverly <Skin>',
   month: 'November',
   final: 31506.6,

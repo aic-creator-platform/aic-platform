@@ -4,17 +4,17 @@ import { DialogX } from '@/components/ui/Dialog';
 import { ModalDialog } from '@/components/ui/Dialogs';
 import { CheckedForm, CheckedInput, FieldError, FormConfirm } from '@/components/ui/Form';
 import { inviteUser } from '@/lib/actions/forms';
-import { firstBrandRef, getBrand, listBrands } from '@/lib/data';
-import { options } from '@/lib/tables';
+import { findBrandRef, firstBrandRef, listBrands } from '@/lib/data';
+import { choices } from '@/lib/tables';
 import { RoleFields } from './RoleFields';
 import { Dropdown } from '@/components/ui/Dropdown';
 
 const RULES = { email: { error: 'Enter an email we can reply to.' } };
 
 export async function DialogInviteUser({ brandId }: { brandId?: string }) {
-  const brandNames = options(await listBrands(), 'Brand');
+  const brandChoices = choices(await listBrands(), 'Brand', 'Slug');
   const ref = brandId ?? (await firstBrandRef());
-  const brand = ref ? await getBrand(ref) : null;
+  const brand = ref ? await findBrandRef(ref) : null;
   return (
     <ModalDialog className="m-dialog" id="invite-user" aria-labelledby="invite-user-title">
       <CheckedForm rules={RULES} method="dialog">
@@ -50,9 +50,9 @@ export async function DialogInviteUser({ brandId }: { brandId?: string }) {
               <Dropdown
                 id="iu-brand"
                 name="brand"
-                defaultValue={brand?.name}
+                defaultValue={brand?.slug}
                 placeholder="Add a brand first"
-                options={brandNames.map((b) => ({ value: b, label: b }))}
+                options={brandChoices}
               />
             }
           />

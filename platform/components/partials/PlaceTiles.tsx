@@ -1,5 +1,5 @@
-/* AIC Creator Platform: the three placements as tiles to tick (profile), ticked as the creator saved them (all, when
-   none are saved yet). */
+/* AIC Creator Platform: the three placements as tiles to tick (profile), ticked as the creator saved them (none
+   are, until they choose: ticked boxes would look saved when they aren't). */
 import { Icon } from '@/components/ui/Icon';
 
 const TILES: [string, string, string, string][] = [
@@ -25,12 +25,7 @@ export function PlaceTiles({ picked }: { picked?: string[] }) {
             <span className="m-placeTile__name">{name}</span>
             <span className="m-placeTile__desc">{desc}</span>
           </span>
-          <input
-            type="checkbox"
-            name="placements"
-            value={value}
-            defaultChecked={!picked?.length || picked.includes(value)}
-          />
+          <input type="checkbox" name="placements" value={value} defaultChecked={!!picked?.includes(value)} />
         </label>
       ))}
     </div>

@@ -34,3 +34,16 @@ export const PLACEMENT_NAME: Record<PlacementKind, Placement['name']> = {
   'facebook-bio-button': 'Facebook bio button',
   'manychat-growth': 'ManyChat growth',
 };
+
+/** What Amazon reports for a creator or campaign but not for one link: it hides a link's own figures until the link
+    has 10 clicks. Every list split by placement ends with this row when there is any, so it adds up to its total. */
+export const HIDDEN_LINKS_NAME = 'Links under 10 clicks';
+/** the same, for the lists a brand or admin reads */
+export const HIDDEN_LINKS_WHY =
+  'Amazon shows a link’s own figures once it has 10 clicks; until then they are on the last row.';
+export const placementName = (p: PlacementKind | null): string => (p ? PLACEMENT_NAME[p] : HIDDEN_LINKS_NAME);
+/** how a statement explains that line */
+export const HIDDEN_LINKS_NOTE =
+  'Amazon shows a link’s own figures once it has 10 clicks. Until then its sales are on the “' +
+  HIDDEN_LINKS_NAME +
+  '” line, at the lowest rate of the links they could have come from.';

@@ -73,7 +73,9 @@ export default async function Page() {
               data={creators}
               label="Creators"
               cols="Creator:person|Campaigns:text|Placements:places|Clicks:num|Purchases:num|Final sales:money|Settling:settle|Form:form"
-              caption={creators.rows.length ? undefined : 'Creators show here once they join one of your campaigns.'}
+              caption={
+                creators.rows.length ? creators.note : 'Creators show here once they join one of your campaigns.'
+              }
             />
           </div>
         </TableBox>

@@ -83,7 +83,8 @@ export function RowSheet({ config, open, onClose, opener, record, extra, picture
     lines = [
       field('Campaign', 'Campaign'),
       field('Placements', 'Placements'),
-      field('Clicks', 'Clicks, 30 days'),
+      // a campaign's own table counts from its start; the Creators page, the last 30 days
+      field('Clicks', config.campaign ? 'Clicks' : 'Clicks, 30 days'),
       field('Purchases', 'Purchases'),
       field('Final sales', 'Final sales'),
       field('Settling', 'Settling'),

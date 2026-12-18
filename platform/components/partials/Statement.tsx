@@ -2,7 +2,7 @@
    Used by /creator, /creator/statements and the admin statement view. Figures come from lib/data. */
 import { Money } from '@/components/ui/Money';
 import { monthName, monthOnly, moneyText } from '@/lib/format';
-import { PLACEMENT_NAME } from '@/lib/placements';
+import { placementName } from '@/lib/placements';
 import type { StatementDoc } from '@/lib/types';
 
 /** the what and the amount of a statements row: "November statement / Ready to lock after Dec 14 ... $1,206.80 Settling" */
@@ -122,7 +122,7 @@ export function StatementSheet({
       <div className="m-sheet__lines">
         {doc.lines.map((l) => (
           <p className="m-sheet__line" key={l.placement + ':' + l.rate}>
-            <span>{'Commission, ' + PLACEMENT_NAME[l.placement] + ', ' + l.rate + '% of ' + moneyText(l.base)}</span>
+            <span>{'Commission, ' + placementName(l.placement) + ', ' + l.rate + '% of ' + moneyText(l.base)}</span>
             <span className={settling ? 'a-amount -settling' : 'a-amount'}>
               <Money v={l.amount} />
             </span>

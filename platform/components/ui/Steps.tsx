@@ -7,6 +7,7 @@
    list follows (<StepItem>, <StepSr>): done, current and not started. `fromUrl` opens a step from the link
    (?step=2 opens Connect, ?closed the closed invite). The data-steps and data-step-view attributes stay, because
    the stylesheet styles them. */
+import { useOnce } from '@/lib/hooks/useOnce';
 import {
   createContext,
   useContext,
@@ -136,18 +137,21 @@ export function StepForm({
 }) {
   const s = useSteps();
   const check = useFormCheck(rules);
-  const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
+  const [busy, once] = useOnce();
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
     if (!check.check(form)) return;
     const fields = fieldsOf(form);
-    if (action && !(await submit(action, fields))) return;
-    if (picks) s.setPicked(([] as string[]).concat(fields.placements ?? []));
-    s.go(next);
+    void once(async () => {
+      if (action && !(await submit(action, fields))) return;
+      if (picks) s.setPicked(([] as string[]).concat(fields.placements ?? []));
+      s.go(next);
+    });
   };
   return (
     <FormCheckProvider value={check}>
-      <form noValidate method="post" {...rest} onSubmit={onSubmit} onInput={check.onInput}>
+      <form noValidate method="post" {...rest} aria-busy={busy} onSubmit={onSubmit} onInput={check.onInput}>
         {children}
       </form>
     </FormCheckProvider>
@@ -167,8 +171,14 @@ export function StepButton({
   fields?: Fields;
 }) {
   const s = useSteps();
+  const [busy, once] = useOnce();
   return (
-    <button type="button" {...rest} onClick={async () => (!action || (await submit(action, fields))) && s.go(next)}>
+    <button
+      type="button"
+      {...rest}
+      disabled={rest.disabled || busy}
+      onClick={() => void once(async () => (!action || (await submit(action, fields))) && s.go(next))}
+    >
       {children}
     </button>
   );

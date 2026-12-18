@@ -21,8 +21,8 @@ export default async function Page() {
             <h1 className="u-title">Commission rules</h1>
           </div>
           <p className="o-pageHead__intro">
-            Set what each creator earns: a percentage of sales for each placement, a flat monthly retainer, or both.
-            Creators start on their campaign&apos;s default rates; anything you change for one creator is an override.
+            Set what each creator earns: a percentage of sales for each placement, a flat monthly retainer, or both. Set
+            a brand&apos;s or campaign&apos;s default rates before inviting creators: the invite starts with them.
           </p>
           <CommissionRules setup={setup} initial={setup.creators[0]?.key ?? ''} today={today} />
         </div>

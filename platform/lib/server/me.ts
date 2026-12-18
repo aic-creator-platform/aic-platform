@@ -16,11 +16,20 @@ export async function accountOf(v: Viewer): Promise<Account> {
   const base: Account = { email: v.email, name: v.name, initials: initialsOf(v.name), role: v.role };
   if (v.role === 'creator' && v.creatorId) {
     const [c] = await db()
-      .select({ slug: creators.slug, handle: creators.handle, photoKey: creators.photoKey })
+      .select({ slug: creators.slug, name: creators.name, handle: creators.handle, photoKey: creators.photoKey })
       .from(creators)
       .where(eq(creators.id, v.creatorId))
       .limit(1);
-    if (c) return { ...base, creatorId: c.slug, handle: c.handle ?? undefined, photo: c.photoKey ?? undefined };
+    // a creator's name is the one on their creator record: what they save on Profile, and what AIC and brands see
+    if (c)
+      return {
+        ...base,
+        name: c.name,
+        initials: initialsOf(c.name),
+        creatorId: c.slug,
+        handle: c.handle ?? undefined,
+        photo: c.photoKey ?? undefined,
+      };
   }
   if (v.role === 'brand') {
     const id = await activeBrandId(v);

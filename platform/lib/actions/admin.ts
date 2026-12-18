@@ -61,7 +61,7 @@ export async function reviewApplication(f: Fields): Promise<Answer> {
 /* ---- people ---- */
 export async function inviteUser(
   f: Fields,
-): Promise<{ ok: true; url: string; name: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; url?: string; name: string } | { ok: false; error: string }> {
   const schema = z.object({
     name: z.string().trim().max(120, 'That’s too long.').optional(),
     email: email('Enter an email we can reply to.'),
@@ -74,6 +74,13 @@ export async function inviteUser(
   });
   return runAction('inviteUser', schema, f, async (v) => {
     return team.inviteUser(await requireActor('admin'), { ...v, name: v.name || undefined });
+  });
+}
+
+/** Take back an invite that hasn't been used (Users, a brand's team, a campaign's waiting list). */
+export async function withdrawInvite(f: Fields): Promise<Answer> {
+  return runAction('withdrawInvite', byId, f, async ({ id }) => {
+    await team.withdrawInvite(await requireActor('admin', 'brand'), id);
   });
 }
 
@@ -226,7 +233,8 @@ export async function setCampaignState(f: Fields): Promise<Answer> {
 }
 
 /* ---- campaign invites ---- */
-export async function inviteCreators(f: Fields): Promise<Answer> {
+/** Answers with what really happened: people already on the campaign get no second invite. */
+export async function inviteCreators(f: Fields): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
   const schema = z.object({
     campaign: uuid,
     creators: list(uuid).pipe(
@@ -242,7 +250,7 @@ export async function inviteCreators(f: Fields): Promise<Answer> {
   return runAction('inviteCreators', schema, f, async (v) => {
     const retainer = typeof v.monthly_retainer === 'number' ? v.monthly_retainer : 0;
     if (retainer < 0) throw new ActionError('The retainer can’t be negative.');
-    await inviteCreatorsToCampaign(await requireActor('admin'), v.campaign, v.creators, {
+    const { sent, skipped } = await inviteCreatorsToCampaign(await requireActor('admin'), v.campaign, v.creators, {
       rates: {
         manychat: v.rate_manychat,
         linkInBio: v.rate_link_in_bio,
@@ -252,11 +260,18 @@ export async function inviteCreators(f: Fields): Promise<Answer> {
       retainerCents: retainer,
       message: v.message || null,
     });
+    const went = sent === 1 ? '1 invite sent' : sent + ' invites sent';
+    const not = skipped === 1 ? '1 is already on it or inactive' : skipped + ' are already on it or inactive';
+    if (!sent) throw new ActionError('No invites sent: ' + not + '.', 'conflict');
+    return { message: skipped ? went + '; ' + not : went };
   });
 }
 
 /* ---- commission rules ---- */
-export async function saveCommissionRule(f: Fields): Promise<Answer> {
+/** `until`: the day a rule already set for later takes over, if there is one */
+export async function saveCommissionRule(
+  f: Fields,
+): Promise<{ ok: true; until: string | null } | { ok: false; error: string }> {
   const schema = z.object({
     target: z.enum(['creator', 'brand', 'campaign']),
     brand_id: z.string().min(1, 'Choose a creator first.').pipe(uuid),
@@ -273,7 +288,7 @@ export async function saveCommissionRule(f: Fields): Promise<Answer> {
     if (v.retainer < 0) throw new ActionError('The retainer can’t be negative.');
     if (v.target === 'campaign' && !v.campaign_id) throw new ActionError('Choose the campaign.');
     if (v.target === 'creator' && !v.creator_id) throw new ActionError('Choose the creator.');
-    await saveRule(await requireActor('admin'), {
+    const { until } = await saveRule(await requireActor('admin'), {
       target: v.target,
       brandId: v.brand_id,
       campaignId: v.campaign_id,
@@ -285,6 +300,7 @@ export async function saveCommissionRule(f: Fields): Promise<Answer> {
       retainerCents: v.retainer,
       effectiveFrom: v.effective_from,
     });
+    return { until };
   });
 }
 

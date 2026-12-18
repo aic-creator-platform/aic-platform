@@ -132,7 +132,7 @@ function build() {
       resetPasswordTokenExpiresIn: 60 * 60,
       sendResetPassword: async ({ user, url }) => {
         // queued, not sent here, so the answer takes the same time whether or not the email has an account
-        await enqueue('email.send', await sealPayload(resetPasswordEmail(user.email, url)));
+        await enqueue('email.send', { ...(await sealPayload(resetPasswordEmail(user.email, url))), urgent: true });
         kick();
       },
     },

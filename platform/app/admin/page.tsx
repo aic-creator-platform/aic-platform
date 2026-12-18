@@ -147,7 +147,10 @@ export default async function Page() {
                   <b className="s-adminAct__n">{a.toLock}</b>
                   {' ' + a.toLockMonth + ' statements ready to lock'}
                 </span>
-                <a className="a-button -secondary -sm" href={ROUTES.adminStatements + '?status=Approved'}>
+                <a
+                  className="a-button -secondary -sm"
+                  href={ROUTES.adminStatements + '?status=Approved&month=' + a.toLockKey}
+                >
                   Open<span className="sr-only">{' ' + a.toLockMonth + ' statements'}</span>
                 </a>
               </li>

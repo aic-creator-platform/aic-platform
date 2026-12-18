@@ -41,14 +41,14 @@ export default async function Page() {
                 </DialogOpen>
               </div>
               <div className="m-switches">
-                <ReportSwitch report="weekly" defaultChecked={schedule.weekly}>
+                <ReportSwitch report="weekly" brandId={brandId} defaultChecked={schedule.weekly}>
                   <span className="a-switch__label">Weekly report</span>
                 </ReportSwitch>
-                <ReportSwitch report="monthly" defaultChecked={schedule.monthly}>
+                <ReportSwitch report="monthly" brandId={brandId} defaultChecked={schedule.monthly}>
                   <span className="a-switch__label">Monthly report</span>
                 </ReportSwitch>
               </div>
-              <Recipients data={recipients} />
+              <Recipients data={recipients} brandId={brandId} />
             </section>
             <ReportHistory brandId={brandId} printHref={ROUTES.brandReports + '/print'} />
             <CsvExport brandId={brandId} />

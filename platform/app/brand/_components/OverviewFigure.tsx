@@ -5,7 +5,6 @@ import { HeroSpark } from '@/components/ui/HeroSpark';
 import { InfoTip } from '@/components/ui/InfoTip';
 import { Estimate, Money } from '@/components/ui/Money';
 import { ReadableWindow } from '@/components/ui/WindowBar';
-import { windowDayLabel } from '@/lib/tones';
 import { cx } from '@/lib/cx';
 import { moneyText } from '@/lib/format';
 import type { Overview, View } from '@/lib/overview';
@@ -28,15 +27,15 @@ function More({ o, view }: { o: Overview; view: View }) {
       <Money v={o.sales.set} />
     </span>
   );
-  const lastN = ' from clicks in the last ' + o.settleDays + ' days.';
-  const nothing = 'Nothing from ' + o.days[o.from] + ' to ' + o.days[29] + ' is final yet.';
+  const nothing = 'Nothing from ' + o.dates + ' is final yet.';
+  if (o.allFinal) return <>{'Every sale from ' + o.dates + ' is final.'}</>;
   if (o.noneFinal) {
     if (view === 'final')
       return (
         <>
           {nothing + ' '}
           {set}
-          {' is still settling' + lastN}
+          {' is still settling' + o.settling}
         </>
       );
     if (view === 'settling') return <>{nothing + ' Every click in this range is still inside its 14 day window.'}</>;
@@ -46,14 +45,14 @@ function More({ o, view }: { o: Overview; view: View }) {
     return (
       <>
         {set}
-        {' more is still settling' + lastN}
+        {' more is still settling' + o.settling}
       </>
     );
   if (view === 'settling')
     return (
       <>
         {set}
-        {' of it is still settling' + lastN}
+        {' of it is still settling' + o.settling}
       </>
     );
   return (
@@ -74,7 +73,7 @@ export function OverviewFigure({
   swapping,
 }: {
   o: Overview;
-  /** reported sales by day, all 30 days (the soft area behind the figure) */
+  /** reported sales by day (the soft area behind the figure) */
   daily: number[];
   /** what the figure shows (after the swap) */
   shownView: View;
@@ -102,35 +101,31 @@ export function OverviewFigure({
           <More o={o} view={shownView} />
         </span>
       </p>
-      <HeroSpark
-        values={daily.slice(o.from)}
-        labels={o.days.slice(o.from)}
-        split={Math.max(0, o.finalDays - o.from)}
-        name="Sales by day"
-      />
+      <HeroSpark values={daily} labels={o.days} split={o.finalDays} name="Sales by day" />
     </section>
   );
 }
 
-/** the 14 day window, day by day: in the overview's details */
+/** the days still inside their 14 day window, one by one: in the overview's details. Nothing to show once every day
+    of the range is final. */
 export function SettlingWindow({ o, daily }: { o: Overview; daily: number[] }) {
-  const windowDays = o.days.slice(o.finalDays);
   const n = o.settleDays;
+  if (n === 0) return null;
+  const at = Array.from({ length: n }, (_x, k) => o.finalDays + k);
   return (
     <section className="m-tile m-settleWindow" aria-label="Sales still settling, day by day">
       <p className="m-settleWindow__title">Still settling, day by day</p>
       <ReadableWindow
-        days={windowDays.map((d, k) => ({
-          label: windowDayLabel(d, k, windowDays.length, moneyText(daily[o.finalDays + k])),
-          age: windowDays.length - k,
+        days={at.map((i) => ({
+          label: o.days[i] + ', day ' + o.age(i) + ' of 14, ' + moneyText(daily[i]) + ' reported so far',
+          age: o.age(i),
         }))}
-        show={n}
         seven={n < 14}
-        barLabel={'The last ' + n + ' days of clicks, oldest first'}
+        barLabel={n === 1 ? 'One day of clicks' : n + ' days of clicks, oldest first'}
         rest={
           <>
-            <span>{o.days[30 - n]}</span>
-            <span>Today</span>
+            <span>{o.days[o.finalDays]}</span>
+            {n > 1 && <span>{o.days[o.range - 1]}</span>}
           </>
         }
       />

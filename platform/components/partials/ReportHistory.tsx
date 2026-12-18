@@ -18,7 +18,7 @@ export async function ReportHistory({ brandId, printHref }: { brandId: string | 
         </h2>
       </div>
       <p className="o-settings__body">
-        Download any week or month as a PDF. The weekly and monthly emails attach the same PDF.
+        Download any week or month as a PDF. The weekly and monthly emails show the same figures.
       </p>
       <ReportDownload periods={listReportPeriods()} brands={brands} printHref={printHref} />
       <table className={'m-reportHist__table' + (admin ? ' -admin' : '')}>

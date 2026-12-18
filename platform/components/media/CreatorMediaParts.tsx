@@ -204,7 +204,8 @@ export function YourAccounts({
       let likes = 0;
       let videos = 0;
       for (const p of data.posts) {
-        if (p.platform !== a.platform.toLowerCase() || !matches(p, f)) continue;
+        // each account's own posts: two Pages are two rows, not one total twice
+        if (p.platform !== a.platform.toLowerCase() || p.account !== a.name || !matches(p, f)) continue;
         const v = viewsIn(p, cur);
         views += v;
         likes += v * p.likeRate;

@@ -210,7 +210,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
                           <span>
                             <span className="m-placeTile__name">{name}</span>
                             <span className="m-placeTile__desc">{desc}</span>
-                            <span className="m-placeTile__rate">{inv.rates[value] + '% commission on sales'}</span>
+                            {inv.rates && (
+                              <span className="m-placeTile__rate">{inv.rates[value] + '% commission on sales'}</span>
+                            )}
                           </span>
                           <input type="checkbox" name="placements" value={value} defaultChecked />
                         </label>

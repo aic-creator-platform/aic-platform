@@ -10,6 +10,7 @@ import { notFound } from 'next/navigation';
 import { getAdminCreator, listCreatorLinks, listCreatorStatements, listCreatorConnections } from '@/lib/data';
 import { count } from '@/lib/format';
 import { ROUTES } from '@/lib/routes';
+import { initialsOf } from '@/lib/server/me';
 import { requireArea } from '@/lib/server/viewer';
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
@@ -33,14 +34,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
     listCreatorStatements(me.id),
     listCreatorConnections(me.id),
   ]);
-  const { stats, rule } = me;
-  const pct = (v: number | undefined) => (v === undefined ? 'Brand default' : v + '%');
-  const mi = creatorStatements.head.indexOf('Month');
-  const ii = creatorStatements.head.indexOf('Id');
-  const statementLinks = creatorStatements.rows
-    .map((r) => r[mi] + '>' + ROUTES.adminStatements + '/' + r[ii])
-    .reverse()
-    .join(';');
+  const { stats } = me;
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>
       <Dialogs ids={['invite-creators']}>
@@ -65,10 +59,16 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               {/* Kit card, live HTML */}
               <section className="m-creatorCard" aria-label="Profile">
                 <div className="m-creatorCard__top">
-                  <Img src={me.photo} alt="" className="m-creatorCard__photo" sizes="88px" />
+                  {me.photo ? (
+                    <Img src={me.photo} alt="" className="m-creatorCard__photo" sizes="88px" />
+                  ) : (
+                    <span className="a-initials -xl" aria-hidden="true">
+                      {initialsOf(me.name)}
+                    </span>
+                  )}
                   <div>
                     <p className="m-creatorCard__name">{me.name}</p>
-                    <p className="m-creatorCard__handle">{'@' + me.handle}</p>
+                    {me.handle && <p className="m-creatorCard__handle">{'@' + me.handle}</p>}
                     <span className={me.status === 'Active' ? 'a-status -final' : 'a-status -settling'}>
                       {me.status}
                     </span>
@@ -114,31 +114,59 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                       Edit rates and retainer
                     </a>
                   </div>
+                  {me.rules.length === 0 && (
+                    <div className="m-card">
+                      <p className="u-note">No rates of their own: each campaign&apos;s default applies.</p>
+                    </div>
+                  )}
+                  {me.rules.map((rule) => (
+                    <div className="m-card" key={rule.scope}>
+                      <p className="u-note">{rule.scope}</p>
+                      <dl className="m-kv -compact">
+                        {(
+                          [
+                            ['ManyChat', rule.rates.mc],
+                            ['ManyChat growth', rule.rates.mcg],
+                            ['Link-in-bio', rule.rates.lib],
+                            ['Facebook bio button', rule.rates.fb],
+                          ] as const
+                        ).map(([label, rate]) => (
+                          <div className="m-kv__row" key={label}>
+                            <dt>{label}</dt>
+                            <dd>{rate + '%'}</dd>
+                          </div>
+                        ))}
+                        <div className="m-kv__row">
+                          <dt>Monthly retainer</dt>
+                          <dd className="a-amount">
+                            <Money v={rule.retainer} />
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  ))}
+                </section>
+                <section aria-labelledby="pay-title">
+                  <div className="u-sectionHead">
+                    <h2 id="pay-title">Payout details</h2>
+                  </div>
                   <div className="m-card">
-                    <dl className="m-kv -compact">
-                      <div className="m-kv__row">
-                        <dt>ManyChat</dt>
-                        <dd>{pct(rule?.rates.mc)}</dd>
-                      </div>
-                      <div className="m-kv__row">
-                        <dt>ManyChat growth</dt>
-                        <dd>{pct(rule?.rates.mcg)}</dd>
-                      </div>
-                      <div className="m-kv__row">
-                        <dt>Link-in-bio</dt>
-                        <dd>{pct(rule?.rates.lib)}</dd>
-                      </div>
-                      <div className="m-kv__row">
-                        <dt>Facebook bio button</dt>
-                        <dd>{pct(rule?.rates.fb)}</dd>
-                      </div>
-                      <div className="m-kv__row">
-                        <dt>Monthly retainer</dt>
-                        <dd className="a-amount">
-                          <Money v={rule?.retainer ?? 0} />
-                        </dd>
-                      </div>
-                    </dl>
+                    {me.payout.method && me.payout.email ? (
+                      <dl className="m-kv -compact">
+                        <div className="m-kv__row">
+                          <dt>Paid by</dt>
+                          <dd>{me.payout.method}</dd>
+                        </div>
+                        <div className="m-kv__row">
+                          <dt>{me.payout.method === 'Bank transfer' ? 'Ask for the account at' : 'Sent to'}</dt>
+                          <dd>{me.payout.email}</dd>
+                        </div>
+                      </dl>
+                    ) : (
+                      <p className="u-note">
+                        {me.firstName + ' hasn’t said how they’re paid yet. They add it on their Profile.'}
+                      </p>
+                    )}
                   </div>
                 </section>
                 <section aria-labelledby="st-title">
@@ -148,7 +176,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                   <QuietTable
                     data={creatorStatements}
                     label={me.name + "'s statements"}
-                    links={statementLinks}
+                    rowlinks={'Month>' + ROUTES.adminStatements + '/>Id'}
                     settlerow="Status"
                     cols="Month:lead|Brand:text|Total:money|Status:pill|Status line:meta"
                   />

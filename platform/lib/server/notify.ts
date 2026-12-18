@@ -8,8 +8,13 @@ import type { Email } from './email';
 import { enqueue, kick } from './jobs';
 import { sealPayload } from './payload';
 
-export async function queueEmail(tx: Tx, email: Email, dedupeKey?: string) {
-  await enqueue('email.send', await sealPayload(email), { tx, dedupeKey });
+/** `urgent`: someone is waiting for it (an invite), so it goes before any bulk send (runDueJobs) */
+export async function queueEmail(tx: Tx, email: Email, dedupeKey?: string, urgent = false) {
+  await enqueue(
+    'email.send',
+    { ...(await sealPayload(email)), ...(urgent ? { urgent: true } : {}) },
+    { tx, dedupeKey },
+  );
   kick();
 }
 

@@ -1,10 +1,10 @@
 'use client';
 /* AIC Creator Platform: two small pieces of the app chrome that follow the screen.
    SyncSlot: the top bar's sync line says "Syncing" while a Retry now runs on the screen.
-   AdminViewBanner: an admin looking at a brand's screens (?as=admin) sees the banner. */
+   AdminViewBanner: an admin looking at a brand's screens sees the banner, on every page of it. */
 import type { ReactNode } from 'react';
 import { useSyncRetry } from '@/components/providers/ChromeProvider';
-import { useSearchParam } from '@/lib/hooks/useUrl';
+import { useSession } from '@/components/session/useSession';
 
 export function SyncSlot({ className, href, children }: { className: string; href: string; children: ReactNode }) {
   const { syncing } = useSyncRetry();
@@ -23,9 +23,9 @@ export function SyncSlot({ className, href, children }: { className: string; hre
 }
 
 export function AdminViewBanner({ children }: { children: ReactNode }) {
-  const as = useSearchParam('as');
+  const me = useSession('brand');
   return (
-    <div className="m-adminView" hidden={as !== 'admin'}>
+    <div className="m-adminView" hidden={me.role !== 'admin'}>
       {children}
     </div>
   );

@@ -44,6 +44,7 @@ describe.skipIf(!hasDb)('amazon sync (mock Amazon)', () => {
   let loudLink = '';
   let quietLink = '';
   let importedLink = '';
+  let quietCreator = '';
   const today = todayIn('UTC', new Date());
   const window = syncWindow('UTC', new Date());
 
@@ -54,6 +55,7 @@ describe.skipIf(!hasDb)('amazon sync (mock Amazon)', () => {
     const c = await makeCampaign(db, brandId, { aaCampaignId: AA });
     const loud = await makeCreator(db, ['manychat']);
     const quiet = await makeCreator(db, ['manychat']);
+    quietCreator = quiet;
     const imported = await makeCreator(db, ['link-in-bio']);
     const loudGroup = quietAdgroup(false);
     const quietGroup = quietAdgroup(true);
@@ -231,27 +233,124 @@ describe.skipIf(!hasDb)('amazon sync (mock Amazon)', () => {
     const rows = await unsplit();
     expect(r.unsplit).toBe(rows.length);
     // the quiet creator's link is hidden, and so is their ad group (one link, under 10 clicks): the campaign's
-    // total is the only place its clicks show
+    // total is the only place its clicks show, and they are the only creator it can be
     expect(rows.length).toBeGreaterThan(0);
-    expect(rows.every((x) => x.creatorId === null && x.day >= window.startDate)).toBe(true);
+    expect(rows.every((x) => x.creatorId === quietCreator && x.day >= window.startDate)).toBe(true);
     const extra = rows.reduce((a, x) => a + x.clicks, 0);
     expect(extra).toBeGreaterThan(0);
     expect(linkClicks + extra).toBe(amazonClicks);
   });
 
-  it('clears the unsplit rows when Amazon refuses the grouped report, and still syncs the links', async () => {
+  it('fails, keeping every figure, when Amazon refuses the grouped report: hidden sales never vanish', async () => {
+    const before = { links: await figures(), hidden: await unsplit() };
     const refused: AmazonClient = {
       ...mockClient(),
       streamGroupReport: async () => {
         throw new AmazonRequestError('the performance report', 400, 'groupBy not supported');
       },
     };
-    const r = await syncBrand(brandId, { client: refused });
-    expect(r).toMatchObject({ status: 'ok', unsplit: 0 });
-    expect(await unsplit()).toEqual([]);
-    expect((await figures()).some((x) => x.linkId === loudLink && x.clicks > 0)).toBe(true);
-    // the next good run puts them back
+    const r = await syncBrand(brandId, { client: refused, finalAttempt: false });
+    expect(r.status).toBe('failed');
+    expect({ links: await figures(), hidden: await unsplit() }).toEqual(before);
     expect((await syncBrand(brandId, { client: mockClient() })).unsplit).toBeGreaterThan(0);
+  });
+
+  describe('an answer worse than what is stored', () => {
+    const silent = async () => 0;
+    const cases: [string, AmazonClient][] = [
+      ['an empty answer', { ...mockClient(), streamPerformanceReport: silent, streamGroupReport: silent }],
+      ['empty creator and campaign totals', { ...mockClient(), streamGroupReport: silent }],
+      [
+        'a report cut off after its first days',
+        {
+          ...mockClient(),
+          streamPerformanceReport: (call, range, filter, onRows) =>
+            mockClient().streamPerformanceReport(call, range, filter, (rows) =>
+              onRows(rows.filter((x) => x.date < addDays(range.startDate, 5))),
+            ),
+          streamGroupReport: (call, range, filter, level, onRows) =>
+            mockClient().streamGroupReport(call, range, filter, level, (rows) =>
+              onRows(rows.filter((x) => x.date < addDays(range.startDate, 5))),
+            ),
+        },
+      ],
+    ];
+    it.each(cases)('%s changes nothing, fails the run and is tried again', async (_name, client) => {
+      const before = { links: await figures(), hidden: await unsplit() };
+      const good = (await connection(db, brandId)).lastGoodSyncAt;
+      const r = await syncBrand(brandId, { client, finalAttempt: false });
+      expect(r).toMatchObject({ status: 'failed', retry: true });
+      expect(r.message).toContain('nothing was changed');
+      expect({ links: await figures(), hidden: await unsplit() }).toEqual(before);
+      expect((await connection(db, brandId)).lastGoodSyncAt).toEqual(good);
+    });
+
+    it('a brand with nothing stored yet may well have an empty report', async () => {
+      const b = await makeBrand(db);
+      await connectBrand(db, b.id);
+      const r = await syncBrand(b.id, {
+        client: { ...mockClient(), streamPerformanceReport: silent, streamGroupReport: silent },
+      });
+      expect(r.status).toBe('ok');
+    });
+  });
+
+  describe('days that left the usual 30-day window', () => {
+    const ranges: { startDate: string; endDate: string }[] = [];
+    const spy: AmazonClient = {
+      ...mockClient(),
+      streamPerformanceReport: (call, range, filter, onRows) => {
+        ranges.push({ ...range });
+        return mockClient().streamPerformanceReport(call, range, filter, onRows);
+      },
+    };
+    const lastGood = (n: number) =>
+      db
+        .update(s.amazonConnections)
+        .set({ lastGoodSyncAt: daysAgo(n) })
+        .where(eq(s.amazonConnections.brandId, brandId));
+
+    it('are fetched again after an outage, as far back as Amazon keeps them', async () => {
+      ranges.length = 0;
+      await lastGood(40);
+      expect((await syncBrand(brandId, { client: spy })).status).toBe('ok');
+      expect(ranges[0].startDate).toBe(addDays(today, -69));
+      await lastGood(400);
+      await syncBrand(brandId, { client: spy });
+      expect(ranges[1].startDate).toBe(addDays(today, -89));
+      // and the next run is back to the usual window
+      await syncBrand(brandId, { client: spy, trigger: 'daily', now: new Date(today + 'T12:00:00Z') });
+      expect(ranges[2].startDate).toBe(addDays(today, -29));
+    });
+
+    it('never lose a figure: an older day Amazon reports less for stays as stored', async () => {
+      const day = addDays(today, -45);
+      await db
+        .insert(s.linkDailyMetrics)
+        .values({ linkId: loudLink, day, clicks: 9000, purchases: 3, salesCents: 12345 })
+        .onConflictDoUpdate({
+          target: [s.linkDailyMetrics.linkId, s.linkDailyMetrics.day],
+          set: { clicks: 9000, purchases: 3, salesCents: 12345 },
+        });
+      await lastGood(40);
+      expect((await syncBrand(brandId, { client: spy })).status).toBe('ok');
+      expect((await figures()).find((x) => x.linkId === loudLink && x.day === day)).toMatchObject({
+        clicks: 9000,
+        salesCents: 12345,
+      });
+    });
+
+    it('fall back to the usual 30 days when Amazon refuses the longer range', async () => {
+      await lastGood(40);
+      const picky: AmazonClient = {
+        ...mockClient(),
+        streamPerformanceReport: async (call, range, filter, onRows) => {
+          if (range.startDate < window.startDate) throw new AmazonRequestError('the performance report', 400, 'range');
+          return mockClient().streamPerformanceReport(call, range, filter, onRows);
+        },
+      };
+      expect((await syncBrand(brandId, { client: picky })).status).toBe('ok');
+    });
   });
 
   it('fails the sync (to be retried) when the grouped report hits a temporary error', async () => {

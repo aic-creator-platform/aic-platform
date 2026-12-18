@@ -37,8 +37,11 @@ const CHOICES: { platform: Platform; title: string; text: string }[] = [
 
 export function AccountsScreen({ data }: { data: CreatorAccounts }) {
   const toast = useToast();
-  const [logins, setLogins] = useState(data.logins);
-  const [accounts, setAccounts] = useState(data.accounts);
+  /* the page reads its data again by itself while a new account is being read; only what was just disconnected is kept
+     out until it does */
+  const [gone, setGone] = useState<string[]>([]);
+  const logins = data.logins.filter((l) => !gone.includes(l.id));
+  const accounts = data.accounts.filter((a) => !gone.includes(a.loginId));
   const [chooser, setChooser] = useState(false);
   const [going, setGoing] = useState<Platform | null>(null);
   const [drop, setDrop] = useState<CreatorLogin | null>(null);
@@ -70,8 +73,7 @@ export function AccountsScreen({ data }: { data: CreatorAccounts }) {
 
   const disconnect = async (l: CreatorLogin) => {
     if (!(await submit(disconnectMetaLogin, { id: l.id }))) return;
-    setLogins((ls) => ls.filter((x) => x.id !== l.id));
-    setAccounts((as) => as.filter((a) => a.loginId !== l.id));
+    setGone((g) => g.concat(l.id));
     setDrop(null);
     toast(l.platform + ' disconnected');
   };

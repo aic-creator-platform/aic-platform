@@ -7,7 +7,9 @@
 import 'server-only';
 import { sql, type SQL } from 'drizzle-orm';
 import { db } from './db';
+import { HIDDEN_LINKS_NAME } from '@/lib/placements';
 import { PLACEMENT_NAME } from './display';
+import { STATUS_LABEL } from './money/export';
 import type { PlacementKind } from '@/lib/types';
 
 export const EXPORTS = [
@@ -131,7 +133,7 @@ export async function exportRows(q: ExportQuery): Promise<CsvRows> {
           'Settling sales',
         ],
         ...rows.map((r) => [
-          r.placement ? PLACEMENT_NAME[r.placement as PlacementKind] : 'Not split by placement',
+          r.placement ? PLACEMENT_NAME[r.placement as PlacementKind] : HIDDEN_LINKS_NAME,
           num(r.clicks),
           num(r.dpv),
           num(r.atc),
@@ -215,8 +217,8 @@ export async function exportRows(q: ExportQuery): Promise<CsvRows> {
           String(r.month),
           String(r.creator),
           String(r.brand),
-          String(r.status).charAt(0).toUpperCase() + String(r.status).slice(1),
-          dollars(r.sales_base_cents),
+          STATUS_LABEL[String(r.status)] ?? String(r.status),
+          dollars(num(r.sales_base_cents) - num(r.settling_sales_cents)),
           dollars(r.settling_sales_cents),
           dollars(r.commission_cents),
           dollars(r.retainer_cents),

@@ -1,4 +1,4 @@
-import { setUserActive } from '@/lib/actions/forms';
+import { setUserActive, withdrawInvite } from '@/lib/actions/forms';
 import type { Metadata } from 'next';
 import { DialogInviteUser } from '@/components/partials/DialogInviteUser';
 import { QuietTable } from '@/components/table/QuietTable';
@@ -83,6 +83,15 @@ export default async function Page() {
                     action: setUserActive,
                     fields: { user: 'Id', active: '=true' },
                     done: 'Reactivated. They can sign in again.',
+                  },
+                  {
+                    label: 'Withdraw',
+                    when: { col: 'Status', values: ['Invited'] },
+                    action: withdrawInvite,
+                    fields: { id: 'Id' },
+                    confirm: 'Their invite link stops working.',
+                    done: 'Invite withdrawn.',
+                    danger: true,
                   },
                 ]}
               />

@@ -16,7 +16,6 @@ import {
   getBrand,
   getBrandOverview,
   getCsvImportChoices,
-  listBrandCreatorSlugs,
   listBrandCreators,
   listBrandTeam,
   listCampaigns,
@@ -27,7 +26,7 @@ import { ROUTES } from '@/lib/routes';
 import { requireArea } from '@/lib/server/viewer';
 import { BrandControls } from './_components/BrandControls';
 import { CsvImport } from './_components/CsvImport';
-import { removeTeammate } from '@/lib/actions/forms';
+import { removeTeammate, withdrawInvite } from '@/lib/actions/forms';
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   await requireArea('admin');
@@ -55,17 +54,15 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const ref = await findBrandRef((await params).id);
   if (!ref) notFound();
   const id = ref.id;
-  const [campaigns, brandCreators, brandTeam, brand, ov, people, conn, importChoices] = await Promise.all([
+  const [campaigns, brandCreators, brandTeam, brand, ov, conn, importChoices] = await Promise.all([
     listCampaigns(id),
     listBrandCreators(id),
     listBrandTeam(id),
     getBrand(id),
     getBrandOverview(id),
-    listBrandCreatorSlugs(id),
     getBrandConnection(id),
     getCsvImportChoices(id),
   ]);
-  const creatorLinks = people.map((p) => p.name + '>' + ROUTES.adminCreators + '/' + p.slug).join(';');
   const sales = totals(ov, 'sales');
   // the settling days of the brand's own 30 days (the overview's figures)
   const win = ov.days.slice(ov.finalDays);
@@ -172,7 +169,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                   label={ref.name + ' creators'}
                   sub="Handle"
                   avatar="portrait"
-                  links={creatorLinks}
+                  rowlinks={'Creator>' + ROUTES.adminCreators + '/>Slug'}
+                  caption={brandCreators.note}
                   cols="Creator:person|Campaigns:meta|Clicks:num|Purchases:num|Final sales:money|Settling:settle|Form:form"
                   pageSize={20}
                 />
@@ -191,6 +189,15 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                       fields: { user: 'Id', brand_id: 'Brand id' },
                       confirm: 'They lose access to this brand.',
                       done: 'Removed from the team.',
+                      danger: true,
+                    },
+                    {
+                      label: 'Withdraw',
+                      when: { col: 'Role', values: ['Invited'] },
+                      action: withdrawInvite,
+                      fields: { id: 'Id' },
+                      confirm: 'Their invite link stops working.',
+                      done: 'Invite withdrawn.',
                       danger: true,
                     },
                   ]}

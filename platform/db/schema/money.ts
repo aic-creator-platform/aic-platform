@@ -120,7 +120,8 @@ export const statements = pgTable(
   ],
 );
 
-/** The commission per placement on a statement: rate times the month's final sales through that placement. */
+/** The commission per placement on a statement: rate times the month's sales through that placement. The line with no
+    placement holds sales on links Amazon hides until they have 10 clicks (lib/server/money/hidden.ts). */
 export const statementLines = pgTable(
   'statement_lines',
   {
@@ -128,12 +129,12 @@ export const statementLines = pgTable(
     statementId: uuid('statement_id')
       .notNull()
       .references(() => statements.id, { onDelete: 'cascade' }),
-    placement: placementEnum('placement').notNull(),
+    placement: placementEnum('placement'),
     rateBps: integer('rate_bps').notNull(),
     baseCents: bigint('base_cents', { mode: 'number' }).notNull(),
     amountCents: bigint('amount_cents', { mode: 'number' }).notNull(),
   },
-  (t) => [unique('statement_lines_uq').on(t.statementId, t.placement, t.rateBps)],
+  (t) => [unique('statement_lines_uq').on(t.statementId, t.placement, t.rateBps).nullsNotDistinct()],
 );
 
 export const adjustmentKindEnum = pgEnum('adjustment_kind', ['refund', 'adjustment']);

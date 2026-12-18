@@ -1,7 +1,6 @@
 'use server';
-/* AIC Creator Platform: the brand team's own forms: report recipients and inviting teammates. Every action acts on
-   the brand the viewer is looking at (a brand user's own; an admin's "as admin" brand), never a brand the browser
-   names. Each change and its audit row are written in one transaction; emails are queued in the same one. */
+/* AIC Creator Platform: the brand team's own forms: report recipients and inviting teammates. Every form sends the
+   brand its page was showing, and the viewer must be allowed to act on it (a brand user's own; an admin's any). Each change and its audit row are written in one transaction; emails are queued in the same one. */
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { brands, reportRecipients, users } from '@/db/schema';
@@ -13,6 +12,7 @@ import { inviteEmail } from '@/lib/server/email';
 import { createInvite, INVITE_DAYS } from '@/lib/server/invites';
 import { limit } from '@/lib/server/limits';
 import { queueEmail } from '@/lib/server/notify';
+import { addExistingMember } from '@/lib/server/team';
 import { ActionError, activeBrandId, assertBrand, clientIp, requireActor, type Viewer } from '@/lib/server/viewer';
 import type { Fields } from './types';
 import type { Answer } from '@/lib/server/action';
@@ -61,7 +61,7 @@ export async function sendTestReport(f: Fields): Promise<Answer> {
     async (input) => {
       const v = await requireActor('admin', 'brand');
       await limit('test-report:' + v.userId, 10, 3600);
-      const b = input.brand_id && v.role === 'admin' ? await brandById(input.brand_id) : await ownBrand(v);
+      const b = await brandOf(v, input.brand_id);
       const { sendTestReport: send } = await import('@/lib/server/reports/jobs');
       await send(input.report, b.id, v.email);
     },
@@ -73,7 +73,7 @@ export async function sendTestReport(f: Fields): Promise<Answer> {
 export async function removeTeammate(f: Fields): Promise<Answer> {
   return runAction('removeTeammate', z.object({ user: uuid, brand_id: uuid.optional() }), f, async (input) => {
     const v = await requireActor('admin', 'brand');
-    const b = input.brand_id && v.role === 'admin' ? await brandById(input.brand_id) : await ownBrand(v);
+    const b = await brandOf(v, input.brand_id);
     const { removeTeammate: remove } = await import('@/lib/server/access');
     await remove(v, b.id, input.user);
   });
@@ -84,6 +84,17 @@ async function brandById(id: string): Promise<{ id: string; name: string }> {
   const [b] = await db().select({ id: brands.id, name: brands.name }).from(brands).where(eq(brands.id, id)).limit(1);
   if (!b) throw new ActionError('That brand no longer exists.', 'not-found');
   return b;
+}
+
+/** The brand a form is about: the one its page was showing, sent with it. The "brand being viewed" cookie can have
+    moved on since (an admin with two brands open in two tabs), so an admin's form without one is refused. */
+async function brandOf(v: Viewer, id: string | undefined): Promise<{ id: string; name: string }> {
+  if (!id) {
+    if (v.role === 'admin') throw new ActionError('Reload this page, then try again.');
+    return ownBrand(v);
+  }
+  assertBrand(v, id);
+  return brandById(id);
 }
 
 /** the brand the viewer is working on, checked */
@@ -100,12 +111,12 @@ async function ownBrand(v: Viewer): Promise<{ id: string; name: string }> {
 export async function addReportRecipient(f: Fields): Promise<Answer> {
   return runAction(
     'addReportRecipient',
-    z.object({ email: email('Enter an email we can reply to.') }),
+    z.object({ email: email('Enter an email we can reply to.'), brand_id: uuid.optional() }),
     f,
     async (input) => {
       const v = await requireActor('admin', 'brand');
       await limit('report-recipient:' + v.userId, 30, 3600);
-      const b = await ownBrand(v);
+      const b = await brandOf(v, input.brand_id);
       const ip = await clientIp();
       await db().transaction(async (tx) => {
         const added = await tx
@@ -137,13 +148,12 @@ export async function setReportSchedule(f: Fields): Promise<Answer> {
     z.object({
       report: z.enum(['weekly', 'monthly']),
       on: z.enum(['true', 'false']).transform((v) => v === 'true'),
-      /** admins only: the brand to change (the Reports table); otherwise the brand being viewed */
       brand_id: uuid.optional(),
     }),
     f,
     async (input) => {
       const v = await requireActor('admin', 'brand');
-      const b = input.brand_id && v.role === 'admin' ? await brandById(input.brand_id) : await ownBrand(v);
+      const b = await brandOf(v, input.brand_id);
       const ip = await clientIp();
       await db().transaction(async (tx) => {
         await tx
@@ -169,45 +179,57 @@ export async function setReportSchedule(f: Fields): Promise<Answer> {
 
 /** Take someone off the brand's report emails. */
 export async function removeReportRecipient(f: Fields): Promise<Answer> {
-  return runAction('removeReportRecipient', z.object({ email: email() }), f, async (input) => {
-    const v = await requireActor('admin', 'brand');
-    const b = await ownBrand(v);
-    const ip = await clientIp();
-    await db().transaction(async (tx) => {
-      const gone = await tx
-        .delete(reportRecipients)
-        .where(and(eq(reportRecipients.brandId, b.id), eq(reportRecipients.email, input.email)))
-        .returning({ email: reportRecipients.email });
-      if (!gone.length) return;
-      await audit(
-        tx,
-        v,
-        {
-          action: 'report_recipient.remove',
-          entityType: 'report_recipient',
-          brandId: b.id,
-          before: { email: input.email },
-        },
-        ip,
-      );
-    });
-  });
+  return runAction(
+    'removeReportRecipient',
+    z.object({ email: email(), brand_id: uuid.optional() }),
+    f,
+    async (input) => {
+      const v = await requireActor('admin', 'brand');
+      const b = await brandOf(v, input.brand_id);
+      const ip = await clientIp();
+      await db().transaction(async (tx) => {
+        const gone = await tx
+          .delete(reportRecipients)
+          .where(and(eq(reportRecipients.brandId, b.id), eq(reportRecipients.email, input.email)))
+          .returning({ email: reportRecipients.email });
+        if (!gone.length) return;
+        await audit(
+          tx,
+          v,
+          {
+            action: 'report_recipient.remove',
+            entityType: 'report_recipient',
+            brandId: b.id,
+            before: { email: input.email },
+          },
+          ip,
+        );
+      });
+    },
+  );
 }
 
 /** A brand user invites a colleague to their own brand: a brand-user invite, emailed, audited. */
 export async function inviteTeammate(
   f: Fields,
-): Promise<{ ok: true; url: string; name: string } | { ok: false; error: string }> {
-  const schema = z.object({ name: optText(120), email: email('Enter their work email.') });
+): Promise<{ ok: true; url?: string; name: string; added?: boolean } | { ok: false; error: string }> {
+  const schema = z.object({ name: optText(120), email: email('Enter their work email.'), brand_id: uuid.optional() });
   return runAction('inviteTeammate', schema, f, async (input) => {
     const v = await requireActor('admin', 'brand');
     await limit('invite-teammate:' + v.userId, 10, 3600);
-    const b = await ownBrand(v);
+    const b = await brandOf(v, input.brand_id);
     const ip = await clientIp();
     return db().transaction(async (tx) => {
-      const taken = await tx.select({ id: users.id }).from(users).where(eq(users.email, input.email)).limit(1);
-      if (taken.length)
+      const [taken] = await tx.select().from(users).where(eq(users.email, input.email)).limit(1);
+      if (taken) {
+        // a teammate taken off this brand (their account switched off with it) can simply be added back; an account
+        // in use elsewhere is the AIC team's to add
+        if (v.role === 'admin' || (taken.role === 'brand' && taken.deactivatedAt)) {
+          const added = await addExistingMember(tx, v, b, input.email);
+          if (added) return { name: added.name, added: true };
+        }
         throw new ActionError('That email already has an AIC account. Ask the AIC team to add them.', 'conflict');
+      }
       const inv = await createInvite(tx, {
         kind: 'brand-user',
         email: input.email,
@@ -227,8 +249,14 @@ export async function inviteTeammate(
         },
         ip,
       );
-      await queueEmail(tx, inviteEmail(input.email, { who: v.name, what: b.name, url: inv.url, days: INVITE_DAYS }));
-      return { url: inv.url, name: input.name || input.email };
+      await queueEmail(
+        tx,
+        inviteEmail(input.email, { who: v.name, what: b.name, url: inv.url, days: INVITE_DAYS }),
+        undefined,
+        true,
+      );
+      // the link sets a password for that email address: only the AIC team sees it, everyone else relies on the email
+      return { ...(v.role === 'admin' ? { url: inv.url } : {}), name: input.name || input.email };
     });
   });
 }

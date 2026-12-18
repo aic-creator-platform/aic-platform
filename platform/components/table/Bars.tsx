@@ -8,7 +8,6 @@ import { useDateRangeMaybe } from '@/components/providers/DateRangeProvider';
 import { cx } from '@/lib/cx';
 import { groups, moneyText } from '@/lib/format';
 import { useRovingFocus } from '@/lib/hooks/useFocus';
-import { overlapShare, periodDays } from '@/lib/range';
 import type { TableData } from '@/lib/types';
 
 function num(t: string): number {
@@ -40,7 +39,9 @@ export function niceTicks(max: number, count = 4): number[] {
 export function Bars({ data, col, per = 'week' }: { data: TableData; col: string; per?: string }) {
   const { head, rows } = data;
   const ci = head.indexOf(col),
-    si = head.indexOf('Style');
+    si = head.indexOf('Style'),
+    from = head.indexOf('From'),
+    to = head.indexOf('To');
   const money = col !== 'Clicks';
   const vals = rows.map((r) => {
     const cell = r[ci],
@@ -48,7 +49,7 @@ export function Bars({ data, col, per = 'week' }: { data: TableData; col: string
     const total = num(cell);
     const m = cell.match(/of it \$([\d,]+(?:\.\d+)?) settling/);
     const settle = m ? parseFloat(m[1].replace(/,/g, '')) : style === 'settling' && money ? total : 0;
-    return { label: r[0], total, settle, span: periodDays(r[0]) };
+    return { label: r[0], total, settle, start: r[from], end: r[to] };
   });
   const ctx = useDateRangeMaybe();
   const ticks = niceTicks(Math.max(...vals.map((v) => v.total)));
@@ -57,7 +58,8 @@ export function Bars({ data, col, per = 'week' }: { data: TableData; col: string
   const roving = useRovingFocus(vals.length);
   const exact = (v: number) => (money ? moneyText(v) : groups(Math.round(v)));
   const sr = rows.map((r) => r[0] + ': ' + r[ci]).join('; ');
-  const inRange = (i: number) => !ctx || !vals[i].span || overlapShare(vals[i].span!, ctx.range) > 0;
+  const inRange = (i: number) =>
+    !ctx || !vals[i].start || (vals[i].start <= ctx.range.end && vals[i].end >= ctx.range.start);
 
   return (
     <figure className={cx('m-bars -axis', vals.length <= 6 && '-few')}>

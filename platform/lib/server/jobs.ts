@@ -60,7 +60,8 @@ export function kick() {
 
 type Claimed = { id: number; kind: string; payload: Record<string, unknown>; attempts: number; max_attempts: number };
 
-/** Run due jobs, oldest first. They are claimed one at a time, so a run with a time budget stops claiming once the
+/** Run due jobs: sign-in emails and links people are waiting for first, then syncs and statements, then everything
+    else, each oldest first, so a bulk send never holds up a password reset. They are claimed one at a time, so a run with a time budget stops claiming once the
     budget is spent and leaves the rest queued for the next run, instead of holding them locked while the host cuts
     the request off (the scheduler's call has seconds, not minutes). */
 export async function runDueJobs({
@@ -99,7 +100,11 @@ export async function runDueJobs({
         update jobs set status = 'running', locked_at = now(), attempts = attempts + 1
         where id in (
           select id from jobs where status = 'queued' and run_at <= now() ${kindFilter}
-          order by run_at limit 1 for update skip locked
+          order by case
+              when payload->>'urgent' = 'true' or kind = 'amazon.links' then 0
+              when kind in ('amazon.sync', 'amazon.links-brand', 'statements.recompute') then 1
+              else 2 end, run_at
+          limit 1 for update skip locked
         )
         returning id, kind, payload, attempts, max_attempts`)) as unknown as Claimed[]
     )[0];

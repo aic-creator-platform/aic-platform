@@ -1,7 +1,7 @@
 /* The screens count what Amazon reports only as a campaign or creator total (unsplit_daily_metrics): a link under 10
    lifetime clicks reads zero per link, but its clicks are in Amazon's campaign total, so the brand's, campaign's and
    creator's figures add them in, on the creator's own screens too. Per-placement and per-link figures don't (those
-   rows belong to no placement), nor does commission (each link has its own rate). The session is stood in for, since
+   rows belong to no placement); commission on them follows lib/server/money/hidden.ts. The session is stood in for, since
    the data functions need a request. */
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -108,8 +108,13 @@ describe.skipIf(!hasDb)('screens with Amazon’s campaign and creator totals', (
     expect(sum(o.series.clicks)).toBe(38);
     expect(sum(o.series.purchases)).toBe(2);
     expect(sum(o.series.sales)).toBeCloseTo(35, 2);
-    // placements hold the links' figures only
-    expect(sum(o.placements.map((p) => p.clicks))).toBe(24);
+    // placements: each link's own figures, then a last row for the rest, so they add up to the total
+    expect(o.placements.map((p) => [p.id, p.clicks])).toEqual([
+      ['mc', 24],
+      ['lib', 0],
+      ['fb', 0],
+      ['hid', 14],
+    ]);
 
     const camps = await brandData.listCampaigns(brandId);
     expect(camps.rows[0][3]).toBe(cents(3500));
@@ -191,13 +196,17 @@ describe.skipIf(!hasDb)('screens with Amazon’s campaign and creator totals', (
     try {
       const k = await journey.getCreatorKpis(creatorId);
       expect(k).toMatchObject({ clicks: 16, orders: 1, ordersSettling: 1, sales: 39.99, salesSettling: 39.99 });
-      // which link it was isn't known, so neither is the rate: no commission, and the screen says it is waiting
-      expect(k).toMatchObject({ commission: 0, clicksNoLink: 16, salesNoLink: 39.99 });
-      expect((await creatorData.getCreatorEarningsSummary(creatorId)).commission).toBe(0);
+      // it could have been either link, so it pays the lower rate (80%) until Amazon says which
+      expect(k).toMatchObject({ commission: 31.99, commissionSettling: 31.99, waiting: false });
+      expect((await creatorData.getCreatorEarningsSummary(creatorId)).commission).toBe(31.99);
+      const earned = await creatorData.getCreatorEarnings(creatorId);
+      expect(earned.commission.reduce((t, v) => t + v, 0)).toBeCloseTo(31.99, 2);
       const [camp] = await journey.listCreatorCampaigns(creatorId);
-      expect(camp.perf).toMatchObject({ clicks: 16, orders: 1, sales: 39.99, commission: 0, salesNoLink: 39.99 });
+      expect(camp.perf).toMatchObject({ clicks: 16, orders: 1, sales: 39.99, commission: 31.99 });
+      // by placement: a last row for what isn't on one link, so the rows add up to the figures above them
       const places = await creatorData.listCreatorPlacementEarnings(creatorId);
-      expect(places.map((p) => p.clicks)).toEqual([0, 0]);
+      expect(places.at(-1)).toMatchObject({ placement: null, clicks: 16, rate: 80, commission: 31.99 });
+      expect(places.reduce((t, p) => t + p.clicks, 0)).toBe(16);
 
       // Amazon then shows the link: the sync moves the sale onto it, and it is counted once, with its commission
       const [link] = (await creatorData.creatorLinks(creatorId)).filter((l) => l.placement === 'link-in-bio');
@@ -211,9 +220,15 @@ describe.skipIf(!hasDb)('screens with Amazon’s campaign and creator totals', (
         orders: 1,
         sales: 39.99,
         commission: 39.99,
-        clicksNoLink: 0,
-        salesNoLink: 0,
       });
+      expect((await creatorData.listCreatorPlacementEarnings(creatorId)).every((p) => p.placement)).toBe(true);
+
+      // and before 10 clicks in all, the page says why it reads 0
+      await db
+        .update(s.linkDailyMetrics)
+        .set({ clicks: 0, masked: true, purchases: 0, totalPurchases: 0, salesCents: 0, totalSalesCents: 0 })
+        .where(eq(s.linkDailyMetrics.linkId, link.id));
+      expect(await journey.getCreatorKpis(creatorId)).toMatchObject({ clicks: 0, waiting: true });
     } finally {
       session.viewer = admin;
     }

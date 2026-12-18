@@ -4,6 +4,7 @@
 import type { ComponentPropsWithoutRef } from 'react';
 import { useToast } from '@/components/providers/ToastProvider';
 import { submit } from '@/lib/actions';
+import { useOnce } from '@/lib/hooks/useOnce';
 import type { Answer, Fields } from '@/lib/actions/forms';
 
 export function SaveButton({
@@ -17,8 +18,14 @@ export function SaveButton({
   fields?: () => Fields;
 }) {
   const toast = useToast();
+  const [busy, once] = useOnce();
   return (
-    <button type="button" {...rest} onClick={async () => (await submit(action, fields?.())) && toast('Saved')}>
+    <button
+      type="button"
+      {...rest}
+      disabled={rest.disabled || busy}
+      onClick={() => void once(async () => (await submit(action, fields?.())) && toast('Saved'))}
+    >
       {children}
     </button>
   );

@@ -176,13 +176,18 @@ const metricsQuery = z.object({
   cursor: pageParams.cursor,
 });
 
+/** the key of the row that belongs to no one creator or placement; sorts after every id and placement name */
+const UNSPLIT = 'unsplit';
 const GROUP_KEY: Record<string, SQL> = {
   day: sql`m.day::text`,
-  creator: sql`l.creator_id::text`,
-  placement: sql`l.placement::text`,
-  campaign: sql`l.campaign_id::text`,
+  creator: sql`coalesce(m.creator_id::text, ${UNSPLIT}::text)`,
+  placement: sql`coalesce(m.placement::text, ${UNSPLIT}::text)`,
+  campaign: sql`m.campaign_id::text`,
 };
 
+/** A brand's figures, the same ones its dashboard shows: links plus what Amazon reports for a creator or campaign but
+    not for one link (it hides a link's own figures until the link has 10 clicks). Split by placement or creator, that
+    part is its own row, with a null placement or creator, so the rows add up to the total. */
 export async function getMetrics(brandId: string, query: Record<string, string>) {
   const q = parseQuery(metricsQuery, query);
   const clock = await reportClock();
@@ -205,12 +210,12 @@ export async function getMetrics(brandId: string, query: Record<string, string>)
         coalesce(sum(m.sales_cents), 0)::bigint as sales,
         coalesce(sum(m.total_sales_cents), 0)::bigint as total_sales,
         coalesce(sum(case when m.day <= ${clock.lastFinal}::date then m.sales_cents else 0 end), 0)::bigint as final_sales
-      from link_daily_metrics m join tracking_links l on l.id = m.link_id
-      where l.brand_id = ${brandId} and m.day between ${from}::date and ${to}::date
-        ${q.campaign_id ? sql`and l.campaign_id = ${q.campaign_id}` : sql``}
-        ${q.creator_id ? sql`and l.creator_id = ${q.creator_id}` : sql``}
-        ${q.placement ? sql`and l.placement = ${q.placement}` : sql``}
-      group by ${key}
+      from all_daily_metrics m
+      where m.brand_id = ${brandId} and m.day between ${from}::date and ${to}::date
+        ${q.campaign_id ? sql`and m.campaign_id = ${q.campaign_id}` : sql``}
+        ${q.creator_id ? sql`and m.creator_id = ${q.creator_id}` : sql``}
+        ${q.placement ? sql`and m.placement = ${q.placement}` : sql``}
+      group by 1
     ) g
     where ${c ? sql`g.k > ${c[0]}` : sql`true`}
     order by g.k
@@ -243,9 +248,9 @@ export async function getMetrics(brandId: string, query: Record<string, string>)
       q.group === 'day'
         ? { day: r.k }
         : q.group === 'placement'
-          ? { placement: r.k }
+          ? { placement: r.k === UNSPLIT ? null : r.k }
           : q.group === 'creator'
-            ? { creatorId: r.k, creatorName: names.get(r.k) ?? null }
+            ? { creatorId: r.k === UNSPLIT ? null : r.k, creatorName: names.get(r.k) ?? null }
             : { campaignId: r.k, campaignName: names.get(r.k) ?? null };
     return {
       ...keyFields,

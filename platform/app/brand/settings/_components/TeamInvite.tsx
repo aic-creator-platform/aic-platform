@@ -10,7 +10,7 @@ import { ModalDialog, useDialogs } from '@/components/ui/Dialogs';
 import { fieldsOf, send } from '@/lib/actions';
 import { inviteTeammate } from '@/lib/actions/forms';
 
-export function TeamInvite({ brand }: { brand: string }) {
+export function TeamInvite({ brand, brandId }: { brand: string; brandId: string }) {
   const router = useRouter();
   const toast = useToast();
   const { close } = useDialogs();
@@ -22,14 +22,14 @@ export function TeamInvite({ brand }: { brand: string }) {
     e.preventDefault();
     const form = e.currentTarget;
     setBusy(true);
-    const a = await send(inviteTeammate, fieldsOf(form));
+    const a = await send(inviteTeammate, { ...fieldsOf(form), brand_id: brandId });
     setBusy(false);
     if (!a.ok) return setError(a.error);
     setError('');
     form.reset();
     close();
-    toast('Invite sent');
-    if ('url' in a) setLink({ name: a.name, url: a.url });
+    toast(a.added ? a.name + ' is back on the team' : 'Invite sent');
+    if (a.url) setLink({ name: a.name, url: a.url });
     router.refresh();
   }
 

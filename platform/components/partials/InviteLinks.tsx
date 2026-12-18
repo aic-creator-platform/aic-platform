@@ -106,6 +106,12 @@ export function InviteLinks({
           campaign +
           ' on these terms until it is used up, expires or you revoke it.'}
       </p>
+      {Object.values(rates).every((r) => r === 0) && (
+        <p className="a-field__help -warn" role="note">
+          No default rates are set for this campaign, so everyone who joins with this link would earn 0% on sales. Set
+          the defaults in Commission rules first.
+        </p>
+      )}
       <div className="m-inviteLinks__new">
         <div className="a-field">
           <label className="a-field__label" htmlFor={uid + 'cap'}>

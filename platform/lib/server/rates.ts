@@ -4,7 +4,8 @@
    - campaignRates(): a campaign's headline before any creator's own terms: the campaign's rule, its own rates, the
      brand's default rule, the platform's rule, else 0%.
    - creatorCampaignRates(): what one creator earns on one campaign today, every level included (their terms for
-     the campaign, their rule for the brand, then the headline). For the invite page. */
+     the campaign, their rule for the brand, then the headline).
+   - creatorCampaignTerms(): the same with their monthly retainer. Every page that shows an invite reads this. */
 import 'server-only';
 import { eq } from 'drizzle-orm';
 import { campaigns } from '@/db/schema';
@@ -50,4 +51,19 @@ export async function creatorCampaignRates(creatorId: string, campaignId: string
   const b = await bookFor(campaignId);
   if (!b || !isUuid(creatorId)) return asPct(NO_RATES);
   return asPct(b.book.ratesFor({ creatorId, brandId: b.brandId, campaignId, day: b.today }).rates);
+}
+
+/** what one creator is offered (or earns) on one campaign today: percent per placement, and the retainer in dollars */
+export async function creatorCampaignTerms(
+  creatorId: string,
+  campaignId: string,
+): Promise<{ rates: Rates; retainer: number }> {
+  const b = await bookFor(campaignId);
+  if (!b || !isUuid(creatorId)) return { rates: asPct(NO_RATES), retainer: 0 };
+  return {
+    rates: asPct(b.book.ratesFor({ creatorId, brandId: b.brandId, campaignId, day: b.today }).rates),
+    retainer:
+      b.book.retainerFor({ creatorId, brandId: b.brandId, firstDay: b.today, activeCampaignIds: [campaignId] }).cents /
+      100,
+  };
 }

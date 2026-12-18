@@ -44,13 +44,8 @@ export default async function Page() {
   /* a Connection value on each row (not a shown column) for the "Connection expired" filter */
   const expired = await listExpiredConnectionHandles();
   const hi = creators.head.indexOf('Handle');
-  /* each creator's name links to their page, by slug; the earned column is named for the month it reports */
-  const ni = creators.head.indexOf('Creator');
-  const si = creators.head.indexOf('Slug');
-  const links = creators.rows.map((r) => r[ni] + '>' + ROUTES.adminCreators + '/' + r[si]).join(';');
+  /* the earned column is named for the month it reports */
   const earned = creators.head.find((h) => h.startsWith('Earned, ')) ?? 'Earned, November';
-  const ai = applications.head.indexOf('Creator');
-  const appLinks = applications.rows.map((r) => r[ai] + '>' + ROUTES.adminApplications).join(';');
   const creatorsConn = {
     head: [...creators.head, 'Connection'],
     rows: creators.rows.map((r) => [...r, expired.includes(r[hi]) ? 'Connection expired' : 'Connected']),
@@ -146,7 +141,7 @@ export default async function Page() {
                     sub="Handle"
                     avatar="portrait"
                     empty="No creators match that search."
-                    links={links}
+                    rowlinks={'Creator>' + ROUTES.adminCreators + '/>Slug'}
                     cols={creatorCols}
                     pageSize={20}
                     rowActions={creatorActions}
@@ -162,7 +157,7 @@ export default async function Page() {
                     sub="Handle"
                     avatar="portrait"
                     empty="No active creators match that search."
-                    links={links}
+                    rowlinks={'Creator>' + ROUTES.adminCreators + '/>Slug'}
                     cols={creatorCols}
                     pageSize={20}
                     rowActions={creatorActions}
@@ -182,13 +177,18 @@ export default async function Page() {
                 </ViewPanel>
                 <ViewPanel id="cr-applied">
                   <QuietTable
-                    data={applications}
+                    data={{
+                      ...applications,
+                      rows: applications.rows.filter((r) =>
+                        ['New', 'Under review'].includes(r[applications.head.indexOf('Status')]),
+                      ),
+                    }}
                     label="Applied creators"
                     sheet={appliedSheet}
                     sub="Handle"
                     avatar="portrait"
                     empty="No creators match that search."
-                    links={appLinks}
+                    rowlinks={'Creator>' + ROUTES.adminApplications}
                     cols="Creator:person|Social accounts:text|Placements:places|Applied:meta"
                     pageSize={20}
                   />

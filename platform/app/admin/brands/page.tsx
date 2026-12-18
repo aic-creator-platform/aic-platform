@@ -30,10 +30,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
     from ? getAccessRequest(from) : null,
     countArchivedBrands(),
   ]);
-  /* each brand's name links to its page, by slug */
-  const links = brands.rows
-    .map((r) => r[brands.head.indexOf('Brand')] + '>' + ROUTES.adminBrands + '/' + r[brands.head.indexOf('Slug')])
-    .join(';');
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>
       <Dialogs ids={['add-brand']}>
@@ -60,7 +56,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                 data={brands}
                 label="Brands"
                 rowid="1"
-                links={links}
+                rowlinks={'Brand>' + ROUTES.adminBrands + '/>Slug'}
                 cols="Brand:lead|Marketplace:meta|Amazon Ads:pill|Campaigns:num|Creators:num|Final sales, 30 days:money|Last sync:meta"
                 empty={showArchived ? 'No archived brands.' : 'No brands match that search.'}
               />

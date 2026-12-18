@@ -10,7 +10,9 @@ export type TableSpec = {
   sub?: string;
   avatar?: 'initials' | 'portrait';
   filter?: string;
-  links?: string;
+  /** "Column>/route/>Id column": that column's cells link to /route/ plus the row's own id; with no id column, every
+      row links to the route itself. Rows are never told apart by the name they show. */
+  rowlinks?: string;
   select?: boolean;
   action?: string;
   rows?: string;
@@ -123,7 +125,14 @@ export function readSpec(data: TableData, a: TableSpec) {
     filter: at(a.filter),
     rowdata: at(a.rowdata),
     settlerow: at(a.settlerow),
-    links: pairs(a.links),
+    rowlinks: new Map(
+      (a.rowlinks ? a.rowlinks.split('|') : []).map((x) => {
+        const [col, base, id] = x.split('>');
+        const at = id ? head.indexOf(id) : -1;
+        if (head.indexOf(col) < 0 || (id && at < 0)) throw new Error('table ' + a.label + ' can’t link ' + x);
+        return [head.indexOf(col), { base, id: at }] as const;
+      }),
+    ),
     photos: pairs(a.photos),
     photocls: pairs(a.photocls),
     units: pairs(a.unit, true),
@@ -157,4 +166,26 @@ export function sortValue(text: string): string {
     return pyFloat(m[1] ? -v : v);
   }
   return t.toLowerCase();
+}
+
+const MONTH = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const UNIT: Record<string, number> = { min: 1, hour: 60, hours: 60, day: 1440, days: 1440 };
+
+/** A cell that says when, as a number to sort by (minutes; later is larger), or null when it isn't one: "4 min ago",
+    "Yesterday", "Never", "12 days" (a wait), "Dec 17", "Dec 17, 2026". A date without a year is the one nearest today. */
+export function timeValue(text: string, now = Date.now()): number | null {
+  const t = text.trim().toLowerCase();
+  if (t === 'never' || t === 'not yet') return -Infinity;
+  if (t === 'just now') return now / 60_000;
+  if (t === 'yesterday') return now / 60_000 - 1440;
+  if (t === 'today') return 0;
+  const rel = t.match(/^(\d+) (min|hours?|days?)( ago)?$/);
+  if (rel) return rel[3] ? now / 60_000 - Number(rel[1]) * UNIT[rel[2]] : Number(rel[1]) * UNIT[rel[2]];
+  const date = t.match(/^([a-z]{3}) (\d{1,2})(?:, (\d{4}))?$/);
+  const m = date ? MONTH.indexOf(date[1]) : -1;
+  if (!date || m < 0) return null;
+  const at = (y: number) => Date.UTC(y, m, Number(date[2])) / 60_000;
+  if (date[3]) return at(Number(date[3]));
+  const y = new Date(now).getUTCFullYear();
+  return [y - 1, y, y + 1].map(at).sort((a, b) => Math.abs(a - now / 60_000) - Math.abs(b - now / 60_000))[0];
 }

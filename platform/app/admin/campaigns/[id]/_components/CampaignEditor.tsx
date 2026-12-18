@@ -3,6 +3,7 @@
    the brief creators read (brief, do's, don'ts, what to post; one per line). Save changes writes them all
    (lib/server/records.ts updateCampaign). The product can only change before any link is made. Below, the
    campaign's state: end it today, archive it, or reopen it. */
+import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { useToast } from '@/components/providers/ToastProvider';
 import { DatePicker } from '@/components/ui/DatePicker';
@@ -45,15 +46,21 @@ function Lines({
 
 export function CampaignEditor({ c }: { c: AdminCampaign }) {
   const toast = useToast();
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const [state, setState] = useState(c.state);
+  const [asking, setAsking] = useState(false);
+  /* the page reads the campaign again after every change, so the form, this panel and the header always agree */
+  const state = c.state;
+  const endsToday = state === 'Live' && c.endsOn === new Date().toISOString().slice(0, 10);
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
     const ok = await submit(updateCampaign, fieldsOf(e.currentTarget));
     setBusy(false);
-    if (ok) toast('Saved. Creators see the new details on the campaign’s page and invite.');
+    if (!ok) return;
+    toast('Saved. Creators see the new details on the campaign’s page and invite.');
+    router.refresh();
   }
 
   async function change(next: 'end' | 'archive' | 'reopen') {
@@ -61,12 +68,13 @@ export function CampaignEditor({ c }: { c: AdminCampaign }) {
     const ok = await submit(setCampaignState, { campaign: c.id, state: next });
     setBusy(false);
     if (!ok) return;
-    setState(next === 'end' ? 'Ended' : next === 'archive' ? 'Archived' : 'Live');
+    setAsking(false);
+    router.refresh();
     toast(
       next === 'end'
-        ? 'The campaign ends today. Its links keep counting sales already clicked.'
+        ? 'The campaign ends today.'
         : next === 'archive'
-          ? 'Archived. It no longer shows in lists, and no new links are made for it.'
+          ? 'Archived. Creators and the brand no longer see it as open, and no new links are made for it.'
           : 'Reopened. The campaign is live again.',
     );
   }
@@ -157,6 +165,7 @@ export function CampaignEditor({ c }: { c: AdminCampaign }) {
             <DatePicker
               id="ce-end"
               name="ends"
+              key={c.endsOn}
               defaultValue={c.endsOn || undefined}
               optional
               placeholder="No end date"
@@ -203,21 +212,36 @@ export function CampaignEditor({ c }: { c: AdminCampaign }) {
           {state === 'Archived'
             ? 'Archived: hidden from lists, and no new links are made. Sales from links already clicked still count.'
             : state === 'Ended'
-              ? 'Ended: creators keep their links, and sales from clicks before the end still count.'
-              : 'Ending a campaign keeps its figures and links; archiving also hides it from lists.'}
+              ? 'Ended. Every sale Amazon still reports on its links counts towards the creators’ statements.'
+              : endsToday
+                ? 'Today is its last day.'
+                : 'Ending a campaign keeps its figures and links. Archiving also closes it to new creators and stops new links.'}
         </p>
         <div className="m-card__actions">
-          {state === 'Live' || state === 'Scheduled' || state === 'Draft' ? (
+          {state === 'Live' && !endsToday ? (
             <button type="button" className="a-button -secondary" disabled={busy} onClick={() => change('end')}>
               End today
             </button>
           ) : null}
-          {state !== 'Archived' ? (
-            <button type="button" className="a-button -danger" disabled={busy} onClick={() => change('archive')}>
+          {state !== 'Archived' && !asking ? (
+            <button type="button" className="a-button -danger" disabled={busy} onClick={() => setAsking(true)}>
               Archive
             </button>
           ) : null}
-          {state === 'Ended' || state === 'Archived' ? (
+          {state !== 'Archived' && asking ? (
+            <>
+              <span className="u-note">
+                {'Archive ' + c.name + '? Open invites to it stop working. You can reopen it later.'}
+              </span>
+              <button type="button" className="a-button -secondary" disabled={busy} onClick={() => setAsking(false)}>
+                Keep it
+              </button>
+              <button type="button" className="a-button -danger" disabled={busy} onClick={() => change('archive')}>
+                Archive it
+              </button>
+            </>
+          ) : null}
+          {state === 'Ended' || state === 'Archived' || endsToday ? (
             <button type="button" className="a-button -secondary" disabled={busy} onClick={() => change('reopen')}>
               Reopen
             </button>

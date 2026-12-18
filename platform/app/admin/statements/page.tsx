@@ -45,12 +45,6 @@ export default async function Page() {
   const chipMonths = [sm.current, ...sm.months.filter((x) => x.counts && x.month !== sm.current).map((x) => x.month)];
   const byMonth = (m: string) => sm.months.find((x) => x.month === m);
   const cards = 'Creator|Brand|Total|Status';
-  /* each creator's name opens their statement for that month */
-  const linksFor = (t: { head: string[]; rows: string[][] }) =>
-    t.rows
-      .map((r) => r[t.head.indexOf('Creator')] + '>' + ROUTES.adminStatements + '/' + r[t.head.indexOf('Id')])
-      .reverse()
-      .join(';');
   /* the months the daily job works out: last month and this one */
   const now = new Date();
   const thisMonth = now.toISOString().slice(0, 7);
@@ -112,7 +106,7 @@ export default async function Page() {
                             filter="Status"
                             settlerow="Status"
                             empty="No statements this month yet."
-                            links={linksFor(data)}
+                            rowlinks={'Creator>' + ROUTES.adminStatements + '/>Id'}
                             pageSize={25}
                             cols={
                               m.settling

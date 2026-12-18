@@ -16,7 +16,7 @@ import { useToast } from '@/components/providers/ToastProvider';
 import { useSession } from '@/components/session/useSession';
 import { Dialog, DialogClose, DialogX } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
-import { submit } from '@/lib/actions';
+import { send } from '@/lib/actions';
 import { saveCommissionRule } from '@/lib/actions/forms';
 import type { CommissionChange, CommissionDefault, CommissionSetup, Rates } from '@/lib/data/commissions';
 import { moneyText } from '@/lib/format';
@@ -158,8 +158,8 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
     const c = creators.find((x) => x.key === key);
     if (!c) return undefined;
     return (
-      defaults.find((d) => d.kind === 'campaign' && d.campaignId === c.campaignId) ??
-      defaults.find((d) => d.kind === 'brand' && d.brandId === c.brandId)
+      defaults.find((d) => d.kind === 'campaign' && d.campaignId === c.campaignId && !d.unset) ??
+      defaults.find((d) => d.kind === 'brand' && d.brandId === c.brandId && !d.unset)
     );
   };
 
@@ -168,14 +168,22 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
   const base = creator ? inherited(creator.key) : undefined;
   const override = creator ? overrides[creator.key] : undefined;
   const stored: Values = valuesOf(
-    editingDefault?.rates ?? override?.rates ?? base?.rates ?? { mc: 10, mcg: 10, lib: 8, fb: 8, ret: 0 },
+    // with nothing set anywhere a creator earns 0%, as the statements have it
+    (editingDefault?.unset
+      ? defaults.find((d) => d.kind === 'brand' && d.brandId === editingDefault.brandId && !d.unset)?.rates
+      : undefined) ??
+      editingDefault?.rates ??
+      override?.rates ??
+      base?.rates ?? { mc: 0, mcg: 0, lib: 0, fb: 0, ret: 0 },
   );
   const values = edits ?? stored;
   // a default carries no retainer: retainers are each creator's own
   const rows = editingDefault ? ROWS.filter(({ key }) => key !== 'ret') : ROWS;
   // the same retainer typed another way ("$500" for "500.00") is no change
   const same = (k: Key, a: string, b: string) => (k === 'ret' ? (amount(a) || 0) === (amount(b) || 0) : a === b);
-  const dirty = edits !== null && rows.some(({ key }) => !same(key, edits[key], stored[key]));
+  // a default not set yet can be saved as it stands (the brand's rates, made the campaign's own)
+  const dirty =
+    edits !== null && (!!editingDefault?.unset || rows.some(({ key }) => !same(key, edits[key], stored[key])));
   const who = creator?.name ?? (editingDefault ? defaultLabel(editingDefault) : '');
 
   /* leaving the page with unsaved edits gets the browser's own warning */
@@ -240,7 +248,11 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
       fields.creator_id = creator.creatorId;
       fields.campaign_id = creator.campaignId;
     }
-    if (!(await submit(saveCommissionRule, fields))) return;
+    const answer = await send(saveCommissionRule, fields);
+    if (!answer.ok) {
+      window.dispatchEvent(new CustomEvent('aic:action-error', { detail: answer.error }));
+      return;
+    }
     const from = dateText(effective);
     const changes: CommissionChange[] = rows
       .filter(({ key }) => !same(key, values[key], stored[key]))
@@ -255,7 +267,9 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
       }));
     const rates = ratesOf(values);
     if (editingDefault) {
-      setDefaults((ds) => ds.map((d) => (d === editingDefault ? { ...d, rates, effectiveFrom: from } : d)));
+      setDefaults((ds) =>
+        ds.map((d) => (d === editingDefault ? { ...d, rates, effectiveFrom: from, unset: false } : d)),
+      );
     } else if (creator) {
       const same = base && ROWS.every(({ key }) => rates[key] === base.rates[key]);
       setOverrides((o) => {
@@ -272,6 +286,7 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
     toast(
       'Saved. The new rates apply from ' +
         from +
+        (answer.until ? ' until ' + dateText(answer.until) + ', when the rates already set for then start' : '') +
         (retainerChanged ? '; the retainer first counts on the ' + firstRetainerMonth(effective) + ' statement.' : '.'),
     );
   }
@@ -368,14 +383,14 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
                   '. ' +
                   (override
                     ? 'Custom rates since ' + override.effectiveFrom + '.'
-                    : 'On the ' + (base ? defaultLabel(base) : 'default') + '.')
+                    : base
+                      ? 'On the ' + defaultLabel(base) + '.'
+                      : 'No rates set yet, here or for the brand: they earn 0% until you set some.')
                 : editingDefault
                   ? (editingDefault.campaign
                       ? 'Every creator in ' + editingDefault.campaign + ' without custom rates.'
                       : 'Every campaign of ' + editingDefault.brand + ' without its own default.') +
-                    ' In force since ' +
-                    editingDefault.effectiveFrom +
-                    '.'
+                    (editingDefault.unset ? ' Not set yet.' : ' In force since ' + editingDefault.effectiveFrom + '.')
                   : ''}
             </p>
           </div>
@@ -481,7 +496,8 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
           Default rates
         </h2>
         <p className="m-crSec__intro">
-          A creator who joins a campaign starts on its default; where a campaign has none, the brand&apos;s applies.
+          An invite starts with the campaign&apos;s default rates, or the brand&apos;s where the campaign has none. The
+          rates on the invite are then the creator&apos;s own: changing a default later doesn&apos;t change them.
         </p>
         <div className="m-crTable">
           <table className="m-crTable__t">
@@ -506,11 +522,22 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
                     {d.campaign ?? d.brand}
                     <small>{d.campaign ? d.brand : 'Brand default'}</small>
                   </th>
-                  <td>{d.rates.mc}%</td>
-                  <td>{d.rates.mcg}%</td>
-                  <td>{d.rates.lib}%</td>
-                  <td>{d.rates.fb}%</td>
-                  <td>{d.effectiveFrom}</td>
+                  {d.unset ? (
+                    <td colSpan={5}>
+                      {d.kind === 'campaign' &&
+                      defaults.some((b) => b.kind === 'brand' && b.brandId === d.brandId && !b.unset)
+                        ? 'Follows the brand default'
+                        : 'Not set: invites start at 0%'}
+                    </td>
+                  ) : (
+                    <>
+                      <td>{d.rates.mc}%</td>
+                      <td>{d.rates.mcg}%</td>
+                      <td>{d.rates.lib}%</td>
+                      <td>{d.rates.fb}%</td>
+                      <td>{d.effectiveFrom}</td>
+                    </>
+                  )}
                   <td>{customCount(d)}</td>
                   <td>
                     <button
@@ -521,7 +548,8 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
                         document.getElementById('cr-pick')?.scrollIntoView({ block: 'center' });
                       }}
                     >
-                      Edit<span className="sr-only">{' ' + defaultLabel(d)}</span>
+                      {d.unset ? 'Set' : 'Edit'}
+                      <span className="sr-only">{' ' + defaultLabel(d)}</span>
                     </button>
                   </td>
                 </tr>

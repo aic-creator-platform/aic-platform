@@ -26,6 +26,7 @@ import { listPublishers } from '@/lib/server/amazon/links';
 import { campaignRates, creatorCampaignRates } from '@/lib/server/rates';
 import { requireActor } from '@/lib/server/viewer';
 import { MONTHS_LONG } from '@/lib/format';
+import { HIDDEN_LINKS_NOTE, linkPlacements } from '@/lib/placements';
 import type {
   PlacementKind,
   DiscordPreview,
@@ -114,25 +115,6 @@ function syncWhen(d: Date | string | null, c: Clock): string {
 }
 
 /** a link as the tables show it: no scheme, no www */
-const linkText = (url: string) => url.replace(/^https?:\/\//, '').replace(/^www\./, '');
-
-/** a stock portrait for creators who haven't uploaded one, the same one each time */
-const PORTRAITS = [
-  'creators/creator-gimbal-grey-square.jpg',
-  'creators/creator-curls-outdoor.jpg',
-  'creators/creator-glasses-green-tee.jpg',
-  'creators/creator-hand-chin-teal.jpg',
-  'creators/creator-long-hair-park.jpg',
-  'creators/creator-phone-call-cream.jpg',
-  'creators/creator-red-hair-beanie.jpg',
-  'creators/creator-ring-light-phone.jpg',
-];
-function creatorPhoto(key: string | null | undefined, seed: string): string {
-  if (key) return key;
-  let h = 0;
-  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return PORTRAITS[h % PORTRAITS.length];
-}
 
 const ADS_STATE: Record<string, string> = {
   connected: 'Connected',
@@ -389,7 +371,10 @@ export async function getAdminCreator(ref: string): Promise<{
   photo: string;
   status: string;
   stats: { clicks: number; finalSales: number; earnedMonth: string; earned: number };
-  rule: CommissionRuleView | null;
+  /** their own rates, one per campaign (or brand) that has them */
+  rules: CommissionRuleView[];
+  /** how and where they asked to be paid; null until they say */
+  payout: { method: string | null; email: string | null };
 } | null> {
   await requireActor('admin');
   const [cr] = await rowsOf<{
@@ -399,8 +384,10 @@ export async function getAdminCreator(ref: string): Promise<{
     handle: string | null;
     photo_key: string | null;
     status: string;
+    payout_method: string | null;
+    payout_email: string | null;
   }>(sql`
-    select id, slug, name, handle, photo_key, status from creators
+    select id, slug, name, handle, photo_key, status, payout_method, payout_email from creators
     where ${isId(ref) ? sql`id = ${ref}::uuid or slug = ${ref}` : sql`slug = ${ref}`}
     limit 1`);
   if (!cr) return null;
@@ -422,7 +409,8 @@ export async function getAdminCreator(ref: string): Promise<{
     name: cr.name,
     firstName: cr.name.split(' ')[0],
     handle: cr.handle ?? '',
-    photo: creatorPhoto(cr.photo_key, cr.slug),
+    // a real creator never wears a stock face: no photo, and the page shows their initials
+    photo: cr.photo_key ?? '',
     status: cr.status.charAt(0).toUpperCase() + cr.status.slice(1),
     stats: {
       clicks: num(f?.clicks),
@@ -430,7 +418,8 @@ export async function getAdminCreator(ref: string): Promise<{
       earnedMonth: monthWord(month.month.key),
       earned: num(f?.earned) / 100,
     },
-    rule: rules[0] ?? null,
+    rules: rules.sort((a, b) => (a.scope ?? '').localeCompare(b.scope ?? '')),
+    payout: { method: cr.payout_method ? METHOD_LABEL[cr.payout_method] : null, email: cr.payout_email },
   };
 }
 
@@ -467,7 +456,7 @@ export async function listCreatorLinks(creatorId: string): Promise<TableData> {
       PLACEMENT_NAME[r.placement],
       (rates.get(r.campaign_id)?.[r.placement] ?? 0) + '%',
       num(r.clicks).toLocaleString('en-US'),
-      linkText(r.url),
+      r.url,
       shortDate(r.created_at),
       r.id,
     ]),
@@ -722,6 +711,90 @@ export async function getAdminCampaign(id: string): Promise<AdminCampaign | null
   };
 }
 
+/** A campaign's invites without an answer yet, newest first, with whether the emailed link still works. Admins only.
+    Hidden: Id (the invite, for Withdraw). */
+export async function listCampaignInvites(campaignId: string): Promise<TableData> {
+  await requireActor('admin');
+  const rows = isId(campaignId)
+    ? await rowsOf<{
+        id: string;
+        name: string;
+        email: string;
+        created_at: Date;
+        open: boolean;
+        has_login: boolean;
+      }>(sql`
+        select distinct on (i.creator_id) i.id, cr.name, cr.email, i.created_at, i.expires_at > now() as open,
+          cr.user_id is not null as has_login
+        from campaign_creators cc
+        join invites i on i.campaign_id = cc.campaign_id and i.creator_id = cc.creator_id
+        join creators cr on cr.id = cc.creator_id
+        where cc.campaign_id = ${campaignId}::uuid and cc.status = 'invited'
+          and i.accepted_at is null and i.revoked_at is null
+        order by i.creator_id, i.created_at desc`)
+    : [];
+  return {
+    head: ['Creator', 'Email', 'Invited', 'Account', 'Status', 'Id'],
+    rows: rows
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .map((r) => [
+        r.name,
+        r.email,
+        shortDate(r.created_at),
+        r.has_login ? 'Has an account' : 'No account yet',
+        r.open ? 'Waiting' : 'Expired',
+        r.id,
+      ]),
+  };
+}
+
+/** Creators on a campaign whose links are missing, each with what is holding them up, so nobody waits unseen.
+    Someone who joined in the last half hour isn't late yet. Admins only. */
+export async function listMissingLinks(campaignId: string): Promise<{ name: string; slug: string; why: string }[]> {
+  await requireActor('admin');
+  if (!isId(campaignId)) return [];
+  const [rows, publishers] = await Promise.all([
+    rowsOf<{
+      name: string;
+      slug: string;
+      placements: PlacementKind[];
+      linked: PlacementKind[];
+      product_url: string | null;
+      ads: string | null;
+      profile_id: string | null;
+      advertiser_id: string | null;
+      brand: string;
+    }>(sql`
+      select cr.name, cr.slug, ca.product_url, ac.status as ads, ac.profile_id, ac.advertiser_id, b.name as brand,
+        coalesce((select array_agg(p.placement::text) from creator_placements p where p.creator_id = cr.id), '{}') as placements,
+        coalesce((select array_agg(l.placement::text) from tracking_links l where l.campaign_id = ca.id
+          and l.creator_id = cr.id and l.ended_at is null), '{}') as linked
+      from campaign_creators cc join creators cr on cr.id = cc.creator_id join campaigns ca on ca.id = cc.campaign_id
+        join brands b on b.id = ca.brand_id left join amazon_connections ac on ac.brand_id = b.id
+      where cc.campaign_id = ${campaignId}::uuid and cc.status = 'active' and ca.status <> 'archived'
+        and (cc.joined_at is null or cc.joined_at < now() - interval '30 minutes')
+      order by cr.name`),
+    getSetting('amazon').then((a) => a.publishers),
+  ]);
+  return rows.flatMap((r) => {
+    const missing = linkPlacements(r.placements).filter((p) => !r.linked.includes(p));
+    if (r.placements.length && !missing.length) return [];
+    const noPublisher = missing.filter((p) => !(publishers[p] || (p === 'manychat-growth' && publishers.manychat)));
+    const why = !r.placements.length
+      ? 'hasn’t chosen their placements yet'
+      : !r.product_url
+        ? 'the campaign has no Amazon product yet'
+        : !r.ads || !['connected', 'failed'].includes(r.ads) || !r.profile_id
+          ? r.brand + ' hasn’t connected Amazon Ads'
+          : !r.advertiser_id
+            ? 'no advertiser is chosen in ' + r.brand + '’s Amazon Ads'
+            : noPublisher.length
+              ? 'no Amazon publisher is chosen for ' + placementNames(noPublisher) + ' (Settings)'
+              : 'Amazon hasn’t made ' + placementNames(missing) + ' yet; it’s tried again every day';
+    return [{ name: r.name, slug: r.slug, why }];
+  });
+}
+
 /** Tracking links across brands, newest first (up to 10,000 live links), with 30-day clicks, purchases and final sales.
     Admins only. Hidden: Id, Creator slug. */
 export async function listAllTrackingLinks(): Promise<TableData> {
@@ -772,7 +845,7 @@ export async function listAllTrackingLinks(): Promise<TableData> {
       'Creator slug',
     ],
     rows: rows.map((r) => [
-      linkText(r.url),
+      r.url,
       r.creator,
       r.brand,
       r.campaign,
@@ -955,6 +1028,22 @@ async function dailyTotals(from: string, to: string, brandId: string | null = nu
     order by d.day`);
 }
 
+/** one day across brands (or of one): sales and commission in dollars */
+export type TrendDay = { day: string; sales: number; clicks: number; earned: number };
+
+/** Every day with figures over the last two years, oldest first: the Analytics tiles add up the days of whatever
+    range is chosen, and of the one it compares with. Admins only. */
+export async function getTrendDays(brandId: string | null = null): Promise<TrendDay[]> {
+  await requireActor('admin');
+  const c = await clock();
+  return (await dailyTotals(addDays(c.today, -732), c.to, brandId)).map((d) => ({
+    day: d.day,
+    sales: num(d.sales) / 100,
+    clicks: num(d.clicks),
+    earned: num(d.earned) / 100,
+  }));
+}
+
 /** Sales, clicks and creator earnings, weekly (the last 12 full weeks, Monday to Sunday) or monthly (the last 5
     months), across brands or for one (`brandId`). A period is Final once every day in it is. Admins only. */
 export async function getTrends(per: 'weekly' | 'monthly', brandId: string | null = null): Promise<TableData> {
@@ -977,20 +1066,22 @@ export async function getTrends(per: 'weekly' | 'monthly', brandId: string | nul
         inWeek.reduce((a, d) => a + num(d.clicks), 0).toLocaleString('en-US'),
         cents(inWeek.reduce((a, d) => a + num(d.earned), 0)),
         end <= c.lastFinal ? 'Final' : 'Settling',
+        start,
+        end,
       ]);
     }
-    return { head: ['Week', 'Sales', 'Clicks', 'Creator earnings', 'Style'], rows };
+    return { head: ['Week', 'Sales', 'Clicks', 'Creator earnings', 'Style', 'From', 'To'], rows };
   }
   const months = [4, 3, 2, 1, 0].map((k) => shiftMonth(monthOf(c.today), -k));
   const from = parseMonth(months[0]).first;
   const [days, earned] = await Promise.all([
     dailyTotals(from, c.to, brandId),
     rowsOf<{ m: string; total: string }>(sql`
-      select to_char(month, 'YYYY-MM') as m, sum(total_cents)::text as total from statements
+      select to_char(month, 'YYYY-MM') as m, sum(commission_cents)::text as total from statements
       where month >= ${from}::date ${brandId ? sql`and brand_id = ${brandId}::uuid` : sql``} group by month`),
   ]);
   return {
-    head: ['Month', 'Sales', 'Clicks', 'Creator earnings', 'Style'],
+    head: ['Month', 'Sales', 'Clicks', 'Creator earnings', 'Style', 'From', 'To'],
     rows: months.map((m) => {
       const inMonth = days.filter((d) => d.day.startsWith(m));
       return [
@@ -999,6 +1090,8 @@ export async function getTrends(per: 'weekly' | 'monthly', brandId: string | nul
         inMonth.reduce((a, d) => a + num(d.clicks), 0).toLocaleString('en-US'),
         cents(num(earned.find((e) => e.m === m)?.total)),
         parseMonth(m).last <= c.lastFinal ? 'Final' : 'Settling',
+        parseMonth(m).first,
+        parseMonth(m).last,
       ];
     }),
   };
@@ -1287,7 +1380,7 @@ export async function getInviteDraft(campaignRef: string): Promise<InviteDraft> 
     campaignId: chosen?.id,
     campaign: chosen?.name ?? 'No open campaigns',
     endsOn: chosen?.endsOn ?? '',
-    rates: chosen?.rates ?? { manychat: 10, 'manychat-growth': 10, 'link-in-bio': 8, 'facebook-bio-button': 6 },
+    rates: chosen?.rates ?? { manychat: 0, 'manychat-growth': 0, 'link-in-bio': 0, 'facebook-bio-button': 0 },
     campaigns: withRates,
     candidates: people.map((p) => ({
       id: p.id,
@@ -1343,7 +1436,7 @@ export async function getAdminOverview(): Promise<AdminOverviewData> {
           as not_connected`),
     rowsOf<{ month: string; n: number }>(sql`
       select to_char(month, 'YYYY-MM') as month, count(*)::int as n from statements where status = 'approved'
-      group by month order by month limit 1`),
+      group by month order by month`),
   ]);
   const failedConns = conns.filter((x) => x.status === 'failed');
   const synced = conns.filter((x) => x.status === 'connected');
@@ -1353,6 +1446,15 @@ export async function getAdminOverview(): Promise<AdminOverviewData> {
     const day = todayIn(tz, new Date(d));
     return day === c.today ? clockTime(new Date(d), tz) : dayLabel(day) + ' at ' + clockTime(new Date(d), tz);
   };
+  // only a month whose lock day has come is ready: an approved November can't lock until after Dec 28
+  let ready: { month: string; n: number } | null = null;
+  for (const m of toLock) {
+    const mc = await monthCalendar(m.month, { today: c.today, settings: c.settings });
+    if (mc.lockReady) {
+      ready = { month: m.month, n: num(m.n) };
+      break;
+    }
+  }
   const f = failedConns[0];
   const byDay = new Map(days.map((d) => [d.day, num(d.earned) / 100]));
   return {
@@ -1375,8 +1477,9 @@ export async function getAdminOverview(): Promise<AdminOverviewData> {
     syncedMore: Math.max(0, synced.length - 3),
     action: {
       applications: num(act?.applications),
-      toLock: num(toLock[0]?.n),
-      toLockMonth: monthWord(toLock[0]?.month ?? shiftMonth(cal.month.key, -1)),
+      toLock: ready?.n ?? 0,
+      toLockMonth: monthWord(ready?.month ?? shiftMonth(cal.month.key, -1)),
+      toLockKey: ready?.month ?? shiftMonth(cal.month.key, -1),
       notConnected: num(act?.not_connected),
       failedSyncs: failedConns.length,
     },
@@ -1431,17 +1534,21 @@ async function rulesFor(
     lib: number;
     fb: number;
     retainer: number;
+    scope: string;
   }>(sql`
     select distinct on (r.creator_id, r.brand_id, r.campaign_id) r.creator_id, cr.name as creator,
+      concat_ws(', ', ca.name, b.name) as scope,
       r.rate_manychat_bps as mc, r.rate_manychat_growth_bps as mcg, r.rate_link_in_bio_bps as lib,
       r.rate_fb_bio_bps as fb, r.retainer_cents as retainer
-    from commission_rules r join creators cr on cr.id = r.creator_id
+    from commission_rules r join creators cr on cr.id = r.creator_id join brands b on b.id = r.brand_id
+      left join campaigns ca on ca.id = r.campaign_id
     where r.creator_id is not null and r.effective_from <= ${today}::date
       ${creatorId ? sql`and r.creator_id = ${creatorId}::uuid` : sql``}
     order by r.creator_id, r.brand_id, r.campaign_id, r.effective_from desc`);
   return rows.map((r) => ({
     creatorId: r.creator_id,
     creator: r.creator,
+    scope: r.scope,
     rates: { mc: num(r.mc) / 100, mcg: num(r.mcg) / 100, lib: num(r.lib) / 100, fb: num(r.fb) / 100 },
     retainer: num(r.retainer) / 100,
   }));
@@ -1513,7 +1620,13 @@ export async function getAdminStatementDocs(statementId: string): Promise<AdminS
     order by (st.id = ${statementId}::uuid) desc, st.month desc`);
   const ids = rows.map((r) => r.id);
   const [lines, adjs] = await Promise.all([
-    rowsOf<{ statement_id: string; placement: PlacementKind; rate_bps: number; base: string; amount: string }>(sql`
+    rowsOf<{
+      statement_id: string;
+      placement: PlacementKind | null;
+      rate_bps: number;
+      base: string;
+      amount: string;
+    }>(sql`
       select statement_id, placement, rate_bps, base_cents::text as base, amount_cents::text as amount
       from statement_lines where statement_id in (${sql.join(
         ids.map((id) => sql`${id}::uuid`),
@@ -1563,7 +1676,7 @@ export async function getAdminStatementDocs(statementId: string): Promise<AdminS
         finalThrough: r.final_through ? shortDate(r.final_through) : undefined,
         finalSales: (num(r.sales_base) - num(r.settling)) / 100,
         settlingSales: num(r.settling) / 100,
-        notes: [],
+        notes: lines.some((l) => l.statement_id === r.id && !l.placement) ? [HIDDEN_LINKS_NOTE] : [],
       },
       lines: lines
         .filter((l) => l.statement_id === r.id)
@@ -1685,17 +1798,6 @@ export async function getDiscordPreview(): Promise<DiscordPreview> {
         }
       : { creator: 'A creator', campaign: 'Your campaign', brand: 'Your brand', placements: ['ManyChat'] },
   };
-}
-
-/** The creators on one brand's campaigns, name and slug, so the brand page can link each to its creator page.
-    Admins only. */
-export async function listBrandCreatorSlugs(brandId: string): Promise<{ name: string; slug: string }[]> {
-  await requireActor('admin');
-  if (!isId(brandId)) return [];
-  return rowsOf<{ name: string; slug: string }>(sql`
-    select distinct cr.name, cr.slug from creators cr
-    join campaign_creators cc on cc.creator_id = cr.id join campaigns ca on ca.id = cc.campaign_id
-    where ca.brand_id = ${brandId}::uuid order by cr.name`);
 }
 
 /** the brand an admin screen shows when none is chosen: the first by name, or null when there are none yet */

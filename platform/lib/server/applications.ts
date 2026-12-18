@@ -4,7 +4,7 @@
 import 'server-only';
 import { eq, sql } from 'drizzle-orm';
 import type { Tx } from '@/db/client';
-import { applications, creatorPlacements, creators } from '@/db/schema';
+import { applications, creatorPlacements, creators, users } from '@/db/schema';
 import { audit } from './audit';
 import { db } from './db';
 import { noticeEmail } from './email';
@@ -47,7 +47,19 @@ export async function approveApplication(actor: Viewer, id: string): Promise<{ n
   return db().transaction(async (tx) => {
     let url: string | undefined;
     const app = await openApplication(tx, id);
+    // an email can have one account: an invite to one a brand or admin signs in with could never be used
+    const [user] = await tx.select({ role: users.role }).from(users).where(eq(users.email, app.email)).limit(1);
+    if (user && user.role !== 'creator')
+      throw new ActionError(
+        app.email +
+          ' already signs in to AIC as ' +
+          (user.role === 'admin' ? 'an admin' : 'a brand user') +
+          '. Ask them to apply with another email.',
+        'conflict',
+      );
     let [creator] = await tx.select().from(creators).where(eq(creators.email, app.email)).limit(1);
+    if (creator?.status === 'inactive')
+      throw new ActionError(creator.name + ' is an inactive creator. Reactivate them in Creators instead.', 'conflict');
     if (!creator) {
       [creator] = await tx
         .insert(creators)

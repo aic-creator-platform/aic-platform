@@ -8,7 +8,7 @@
    avatar    initials | portrait (portrait falls back to initials when there is no stock photo)
    label     the table's accessible name
    filter    the column the box's status chips filter on
-   links     "Name>/route;Name>/route": cells with that text become links
+   rowlinks  "Column>/route/>Id column": that column's cells link to the row's own record
    select    adds a checkbox column (the box's bulk bar)
    action    "Label" adds a last column with a secondary button; "Label@Column=Value" only on matching rows;
              "Label>/route" makes it a link

@@ -21,7 +21,7 @@ import {
   listCreatorStatementDocs,
 } from '@/lib/data';
 import { count, dayNames, moneyText, monthOnly } from '@/lib/format';
-import { PLACEMENT_ICON, PLACEMENT_NAME } from '@/lib/placements';
+import { PLACEMENT_ICON, placementName } from '@/lib/placements';
 import { ROUTES, creatorCampaignRoute } from '@/lib/routes';
 import { requireArea } from '@/lib/server/viewer';
 
@@ -128,13 +128,6 @@ export default async function Page() {
                     <a href={ROUTES.creatorStatements + '#' + payout.month}>{monthOnly(payout.month) + ' statement'}</a>
                   </>
                 )}
-                {kpis.salesNoLink > 0 && (
-                  <span>
-                    {'Commission on ' +
-                      moneyText(kpis.salesNoLink) +
-                      ' of sales is waiting for Amazon to show which link made them'}
-                  </span>
-                )}
               </p>
               {/* final days, then the projected days (dashed), so the settling days don't read as a fall */}
               <HeroSpark
@@ -150,6 +143,11 @@ export default async function Page() {
               <h2 className="sr-only" id="kpi-title">
                 {kpis.period + ', ' + kpis.range}
               </h2>
+              {kpis.waiting && (
+                <p className="c-home__waiting">
+                  Your links are being used. Amazon shows figures from 10 clicks, so they read 0 until then.
+                </p>
+              )}
               <dl className="s-kpis">
                 <div className="s-kpi">
                   <dt className="s-kpi__label">Clicks</dt>
@@ -235,13 +233,17 @@ export default async function Page() {
                       <small>Commission</small>
                     </div>
                     {places.map((p) => (
-                      <div className="m-placeRows__row" key={p.placement}>
+                      <div className="m-placeRows__row" key={p.placement ?? 'hidden'}>
                         <span className="a-iconTile">
-                          <Icon name={PLACEMENT_ICON[p.placement]} />
+                          <Icon name={p.placement ? PLACEMENT_ICON[p.placement] : 'i-link'} />
                         </span>
                         <p className="m-placeRows__what">
-                          {PLACEMENT_NAME[p.placement]}
-                          <small>{count(p.clicks) + ' clicks, ' + p.rate + '% commission'}</small>
+                          {placementName(p.placement)}
+                          <small>
+                            {count(p.clicks) +
+                              (p.clicks === 1 ? ' click' : ' clicks') +
+                              (p.rate === null ? '' : ', ' + p.rate + '% commission')}
+                          </small>
                         </p>
                         <p className="m-placeRows__amt">
                           <span className="a-amount">
@@ -254,13 +256,9 @@ export default async function Page() {
                       </div>
                     ))}
                     <p className="m-placeRows__foot">
-                      {'Each placement has its own commission rate.' +
-                        (kpis.clicksNoLink > 0
-                          ? ' ' +
-                            count(kpis.clicksNoLink) +
-                            (kpis.clicksNoLink === 1 ? ' click isn’t' : ' clicks aren’t') +
-                            ' in a row above yet: Amazon shows a link’s own figures from 10 clicks.'
-                          : '')}
+                      {places.some((p) => !p.placement)
+                        ? 'Each placement has its own commission rate. Amazon shows a link’s own figures from 10 clicks; until then they are on the last row, at the lowest rate of the links they could be from.'
+                        : 'Each placement has its own commission rate.'}
                     </p>
                   </section>
                   {/* Statements: settling, then locked with its refund adjustment */}

@@ -77,6 +77,8 @@ const ACTION: Record<string, [key: string, label: string]> = {
   'payout_batch.create': ['payout.sent', 'Payout recorded'],
   'payout_batch.add': ['payout.sent', 'Added to payout'],
   'user.invite': ['invite.sent', 'Invite sent'],
+  'invite.withdraw': ['invite.withdraw', 'Invite withdrawn'],
+  'brand_member.add': ['brand_member.add', 'Added to the team'],
   'campaign.invite_creators': ['invite.sent', 'Creators invited'],
   'campaign.join': ['invite.accepted', 'Joined campaign'],
   'campaign.join_link': ['invite.accepted', 'Joined by invite link'],
@@ -381,5 +383,9 @@ export async function listBrandActivity(brandId: string): Promise<AuditEvent[]> 
   const found = brandId ? await findBrand(brandId) : null;
   const id = found && canSeeBrand(v, found.id) ? found.id : v.role === 'brand' ? await activeBrandId(v) : null;
   if (!id) return [];
-  return readEvents(id);
+  const events = await readEvents(id);
+  // a brand sees who did what by name; only its own team's email addresses
+  return v.role === 'admin'
+    ? events
+    : events.map((e) => (e.actor.role === ROLE.brand ? e : { ...e, actor: { ...e.actor, email: null } }));
 }

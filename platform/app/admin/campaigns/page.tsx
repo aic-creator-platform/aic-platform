@@ -9,7 +9,7 @@ import { Icon } from '@/components/ui/Icon';
 import { createCampaign } from '@/lib/actions/forms';
 import { listAllCampaigns, listBrands } from '@/lib/data';
 import { ROUTES } from '@/lib/routes';
-import { countBy, options } from '@/lib/tables';
+import { countBy, choices } from '@/lib/tables';
 import { requireArea } from '@/lib/server/viewer';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { DatePicker } from '@/components/ui/DatePicker';
@@ -29,11 +29,7 @@ export default async function Page() {
   await requireArea('admin');
   const [all, brands] = await Promise.all([listAllCampaigns(), listBrands()]);
   const counts = countBy(all, 'Status');
-  /* each campaign links to its own page: details, brief, state, creators and links */
-  const ci = all.head.indexOf('Campaign');
-  const ii = all.head.indexOf('Id');
-  const links = all.rows.map((r) => r[ci] + '>' + ROUTES.adminCampaigns + '/' + r[ii]).join(';');
-  const firstBrand = options(brands, 'Brand')[0] ?? '';
+  const brandChoices = choices(brands, 'Brand', 'Slug');
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>
       <Dialogs ids={['create-campaign', 'invite-creators']}>
@@ -64,7 +60,7 @@ export default async function Page() {
                 label="Campaigns"
                 filter="Status"
                 rowid="1"
-                links={links}
+                rowlinks={'Campaign>' + ROUTES.adminCampaigns + '/>Id'}
                 cols="Campaign:lead|Brand:text|Creators:num|Starts:meta|Ends:meta|Final sales:money|Settling:settle|Status:pill"
               />
             </div>
@@ -86,9 +82,9 @@ export default async function Page() {
                   <Dropdown
                     id="cc-brand"
                     name="brand"
-                    defaultValue={firstBrand}
+                    defaultValue={brandChoices[0]?.value}
                     placeholder="Add a brand first"
-                    options={options(brands, 'Brand').map((b) => ({ value: b, label: b }))}
+                    options={brandChoices}
                   />
                 </div>
                 <div className="a-field">

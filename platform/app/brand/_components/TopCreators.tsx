@@ -20,6 +20,8 @@ const PLACES: { value: Place; label: string }[] = [
   { value: 'fb', label: 'Facebook bio button' },
   { value: 'lib', label: 'Link-in-bio' },
 ];
+/** rows on the board */
+const SHOWN = 8;
 const SALES_HEAD: Record<View, string> = {
   final: 'Final sales',
   settling: 'Sales, with settling',
@@ -97,10 +99,21 @@ export function TopCreators({
   legend: ReactNode;
 }) {
   const C = data.creators;
-  const key = o.share.fin
-    ? (c: OverviewCreator) => o.creator.sales(c, place, view)
-    : (c: OverviewCreator) => o.creator.settling(c, place);
-  const order = C.map((_c, i) => i).sort((a, b) => key(C[b]) - key(C[a]));
+  /* a range with nothing final yet ranks on what is reported so far; equal sales go to the one with more clicks */
+  const ranked: View = view === 'final' && o.noneFinal ? 'settling' : view;
+  const key = (c: OverviewCreator) => o.creator.sales(c, place, ranked);
+  const order = C.map((_c, i) => i)
+    .filter((i) => key(C[i]) !== 0 || o.creator.clicks(C[i], place) > 0)
+    .sort((a, b) => key(C[b]) - key(C[a]) || o.creator.clicks(C[b], place) - o.creator.clicks(C[a], place))
+    .slice(0, SHOWN);
+  /* each one's place a week ago among the same creators; equal then, they keep today's order, so nobody "moves"
+     without a change in sales */
+  const before = order
+    .map((ci, pos) => ({ ci, pos, was: o.creator.weekAgo(C[ci], place, ranked) }))
+    .sort((a, b) => b.was - a.was || a.pos - b.pos)
+    .map((x) => x.ci);
+  /* the top tenth of all the brand's creators, marked at the row's edge (nobody, under ten creators) */
+  const tier = Math.floor(data.creatorCount / 10);
   const rowRef = useFlip(order.join(',') + '|' + view + '|' + place + '|' + o.range);
 
   return (
@@ -133,7 +146,7 @@ export function TopCreators({
           {'All ' + data.creatorCount + ' creators'}
         </Link>
       </div>
-      <div className="m-board" role="table" aria-label="Top creators, last 30 days">
+      <div className="m-board" role="table" aria-label={'Top creators, ' + o.dates}>
         <div role="rowgroup">
           <div className="m-board__row -head" role="row">
             <span role="columnheader">#</span>
@@ -155,13 +168,19 @@ export function TopCreators({
             </span>
           </div>
         </div>
+        {order.length === 0 && <p className="m-board__none">No clicks or sales here in these days.</p>}
         <div className="m-board__rows" role="rowgroup">
           {order.map((ci, pos) => {
             const c = C[ci];
             const rank = pos + 1;
             const s = o.creator.sales(c, place, view);
             return (
-              <div key={'c' + ci} ref={rowRef('c' + ci)} className="m-board__row" role="row">
+              <div
+                key={'c' + ci}
+                ref={rowRef('c' + ci)}
+                className={rank <= tier ? 'm-board__row -tier' : 'm-board__row'}
+                role="row"
+              >
                 <span className="m-board__rank" role="cell">
                   {rank}
                 </span>
@@ -187,7 +206,7 @@ export function TopCreators({
                     </span>
                   )}
                   <span>
-                    <a className="m-board__name" href={data.creatorHref + c.h}>
+                    <a className="m-board__name" href={data.creatorHref + encodeURIComponent(c.n)}>
                       {c.n}
                     </a>
                     <small>{'@' + c.h}</small>
@@ -196,7 +215,7 @@ export function TopCreators({
                 <span className="m-board__form" role="cell">
                   <FormPills values={c.form[place]} weeks={data.formWeeks} />
                 </span>
-                <Move by={data.lastWeek[place][rank - 1] - (rank - 1)} />
+                <Move by={before.indexOf(ci) - pos} />
                 <span className="m-board__num -clicks" role="cell">
                   {count(o.creator.clicks(c, place))}
                 </span>
@@ -232,6 +251,14 @@ export function TopCreators({
           })}
         </div>
       </div>
+      {tier > 0 && order.length > 0 && (
+        <p className="m-board__legend">
+          <span className="m-board__key">
+            <i className="-tier" />
+            Top 10% of creators
+          </span>
+        </p>
+      )}
       {legend}
     </section>
   );

@@ -12,7 +12,14 @@ import { createApiKey } from '@/lib/actions/forms';
 import { copyText } from '@/lib/client/files';
 import { Dropdown } from '@/components/ui/Dropdown';
 
-export function CreateKeyDialog({ brands, brand }: { brands: string[]; brand: string }) {
+export function CreateKeyDialog({
+  brands,
+  brand,
+}: {
+  /** each brand's id (or slug) and name */
+  brands: { value: string; label: string }[];
+  brand: string;
+}) {
   const toast = useToast();
   const router = useRouter();
   const { close } = useDialogs();
@@ -85,7 +92,7 @@ export function CreateKeyDialog({ brands, brand }: { brands: string[]; brand: st
                 name="brand"
                 defaultValue={brand || undefined}
                 placeholder="Add a brand first"
-                options={brands.map((b) => ({ value: b, label: b }))}
+                options={brands}
               />
             </div>
             <div className="a-field">

@@ -94,11 +94,23 @@ describe('unsplit rows', () => {
         detailPageViews: 3,
         totalAddToCarts: 2,
       },
-      { campaignId: 'campaign-uuid', creatorId: null, day, ...ZERO, clicks: 6, detailPageViews: 2 },
+      // only creator-small was listed that day without a total of their own, so the remainder is theirs
+      { campaignId: 'campaign-uuid', creatorId: 'creator-small', day, ...ZERO, clicks: 6, detailPageViews: 2 },
     ]);
     // links plus unsplit rows add up to Amazon's campaign total
     const clicks = 14 + rows.reduce((a, r) => a + r.clicks, 0);
     expect(clicks).toBe(26);
+  });
+
+  it('leaves the campaign’s remainder with nobody when more than one creator could have made it', () => {
+    const day = '2026-12-15';
+    const rows = folds(
+      [linkRow('ag-big', 'lib', day, {}), linkRow('ag-small', 'mc', day, {})],
+      [groupRow('CAMPAIGN', day, { clicks: 7, purchases: 1, salesCents: 3999 })],
+    );
+    expect(rows).toMatchObject([{ creatorId: null, clicks: 7, purchases: 1, salesCents: 3999 }]);
+    // and with nobody listed at all
+    expect(folds([], [groupRow('CAMPAIGN', day, { clicks: 7 })])).toMatchObject([{ creatorId: null, clicks: 7 }]);
   });
 
   it('never goes below zero, metric by metric, and adds nothing when the links already hold it all', () => {

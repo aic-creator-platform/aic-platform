@@ -76,7 +76,7 @@ async function CampaignView({ c, p, media }: { media: MediaData; c: BrandCampaig
             sheet={sheet}
             cards="Creator|Final sales|Settling"
             cols={CREATOR_COLS}
-            caption={creators.rows.length ? undefined : 'No creators have joined ' + c.name + ' yet.'}
+            caption={creators.rows.length ? creators.note : 'No creators have joined ' + c.name + ' yet.'}
           />
         </TabPanel>
         <TabPanel className="m-tabPanel" id={'p-' + p + 'm'} tab={t('m')}>

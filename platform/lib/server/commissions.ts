@@ -2,9 +2,12 @@
    of three levels: a creator's rates for one campaign (rates are per campaign), a campaign's default,
    or a brand's default. Admins only. The audit row
    lists each field that changed against the rule in force at that date, which is what the history shows. The
-   brand's open statements are recomputed (the money slice queues it), so new rates reach the figures. */
+   brand's open statements are recomputed (the money slice queues it), so new rates reach the figures.
+   A rule saved from a past date takes over from any later one up to today (an invite writes one dated the day it was
+   sent, which would otherwise quietly win from that day on). One set for a future date stays, and the answer says
+   until when the new rates hold. */
 import 'server-only';
-import { and, desc, eq, isNull, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte } from 'drizzle-orm';
 import type { Tx } from '@/db/client';
 import { brands, campaignCreators, campaigns, commissionRules, creators } from '@/db/schema';
 import { audit } from './audit';
@@ -30,25 +33,29 @@ type Row = typeof commissionRules.$inferSelect;
 const pct = (bps: number) => bps / 100 + '%';
 const usd = (c: number) => '$' + (c / 100).toFixed(2);
 
+const sameScope = (v: RuleInput) =>
+  and(
+    eq(commissionRules.brandId, v.brandId),
+    v.target === 'brand' ? isNull(commissionRules.campaignId) : eq(commissionRules.campaignId, v.campaignId!),
+    v.target === 'creator' ? eq(commissionRules.creatorId, v.creatorId!) : isNull(commissionRules.creatorId),
+  );
+
 /** the rule this one replaces: the same scope's latest rule on or before the date */
 async function previous(tx: Tx, v: RuleInput): Promise<Row | null> {
   const [r] = await tx
     .select()
     .from(commissionRules)
-    .where(
-      and(
-        eq(commissionRules.brandId, v.brandId),
-        v.target === 'brand' ? isNull(commissionRules.campaignId) : eq(commissionRules.campaignId, v.campaignId!),
-        v.target === 'creator' ? eq(commissionRules.creatorId, v.creatorId!) : isNull(commissionRules.creatorId),
-        lte(commissionRules.effectiveFrom, v.effectiveFrom),
-      ),
-    )
+    .where(and(sameScope(v), lte(commissionRules.effectiveFrom, v.effectiveFrom)))
     .orderBy(desc(commissionRules.effectiveFrom))
     .limit(1);
   return r ?? null;
 }
 
-export async function saveRule(actor: Viewer, v: RuleInput): Promise<{ subject: string }> {
+export async function saveRule(
+  actor: Viewer,
+  v: RuleInput,
+  today = new Date().toISOString().slice(0, 10),
+): Promise<{ subject: string; until: string | null }> {
   if (actor.role !== 'admin') throw new ActionError('Only the AIC team can change commission rules.', 'forbidden');
   if (v.target !== 'brand' && !v.campaignId) throw new ActionError('Choose the campaign.');
   return db().transaction(async (tx) => {
@@ -118,6 +125,21 @@ export async function saveRule(actor: Viewer, v: RuleInput): Promise<{ subject: 
       })
       .returning({ id: commissionRules.id });
 
+    const later = await tx
+      .select({ id: commissionRules.id, effectiveFrom: commissionRules.effectiveFrom })
+      .from(commissionRules)
+      .where(and(sameScope(v), gt(commissionRules.effectiveFrom, v.effectiveFrom)))
+      .orderBy(asc(commissionRules.effectiveFrom));
+    const replaced = later.filter((r) => r.effectiveFrom <= today);
+    if (replaced.length)
+      await tx.delete(commissionRules).where(
+        inArray(
+          commissionRules.id,
+          replaced.map((r) => r.id),
+        ),
+      );
+    const until = later.find((r) => r.effectiveFrom > today)?.effectiveFrom ?? null;
+
     const changes: { field: string; from: string; to: string }[] = [];
     const cmp = (field: string, a: number | undefined, b: number, fmt: (n: number) => string) => {
       if (a === undefined || a !== b) changes.push({ field, from: a === undefined ? 'Default' : fmt(a), to: fmt(b) });
@@ -142,9 +164,14 @@ export async function saveRule(actor: Viewer, v: RuleInput): Promise<{ subject: 
             retainerCents: before.retainerCents,
           }
         : null,
-      after: { subject, effectiveFrom: v.effectiveFrom, changes },
+      after: {
+        subject,
+        effectiveFrom: v.effectiveFrom,
+        changes,
+        ...(replaced.length ? { replacedFrom: replaced.map((r) => r.effectiveFrom) } : {}),
+      },
     });
     await queueStatementRecompute({ brandId: v.brandId, from: v.effectiveFrom, tx, cause: 'rule' });
-    return { subject };
+    return { subject, until };
   });
 }

@@ -47,6 +47,8 @@ export function landingFor(role: Role, next: string | null | undefined): string 
     const u = new URL(next, 'http://aic.invalid');
     if (u.origin !== 'http://aic.invalid') return HOME[role];
     path = u.pathname + u.search + u.hash;
+    // "/.//evil.example" only becomes "//evil.example" once it is tidied
+    if (path.startsWith('//')) return HOME[role];
   } catch {
     return HOME[role];
   }

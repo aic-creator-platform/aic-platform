@@ -46,7 +46,7 @@ export interface BrandReport {
   series: { label: string; final: number; settling: number }[];
   creators: { name: string; clicks: number; sales: number; commission: number }[];
   places: {
-    placement: PlacementKind;
+    placement: PlacementKind | null;
     name: string;
     clicks: number;
     sales: number;

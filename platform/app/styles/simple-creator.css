@@ -61,6 +61,15 @@
   font-size: 0.62em;
 }
 
+/* the links are in use but Amazon shows nothing yet: why the row reads 0 */
+.c-home__waiting {
+  margin: 0;
+  padding: 1.2rem 2rem;
+  border-bottom: 1px solid var(--c-line-soft);
+  color: var(--c-text-2);
+  font-size: var(--t-meta);
+}
+
 /* ==== Show details ==== */
 .c-home__details {
   margin-top: 3.2rem;

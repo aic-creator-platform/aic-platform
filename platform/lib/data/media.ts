@@ -122,7 +122,8 @@ async function pairsFor(scope: Scope, from: string): Promise<PairRow[]> {
       (select json_agg(json_build_object('platform', a.platform, 'name', a.name) order by a.platform desc, a.name)
         from social_accounts a where a.creator_id = c.creator_id and a.active) as accounts
     from counted c join creators cr on cr.id = c.creator_id join brands b on b.id = c.brand_id
-    where exists (select 1 from social_accounts a where a.creator_id = c.creator_id and a.active)
+    -- (active or not: what a disconnected account posted, and its past figures, stay)
+    where exists (select 1 from social_accounts a where a.creator_id = c.creator_id)
       ${scope.brandId ? sql`and c.brand_id = ${scope.brandId}` : sql``}
       ${scope.creatorId ? sql`and c.creator_id = ${scope.creatorId}` : sql``}
     order by b.name, cr.name`)) as unknown as PairRow[];

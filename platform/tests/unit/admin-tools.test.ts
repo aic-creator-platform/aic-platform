@@ -130,7 +130,7 @@ describe.skipIf(!hasDb)('admin tools', () => {
       });
       expect(byPlacement.slice(1).map((r) => [r[0], r[1]])).toEqual([
         ['ManyChat', 50],
-        ['Not split by placement', 7],
+        ['Links under 10 clicks', 7],
       ]);
       const links = await exportRows({ kind: 'tracking-links', brandId, from: daysBack(30), to: daysBack(1), today });
       expect(links[1].slice(3, 8)).toEqual([expect.stringContaining('amazon.com'), 50, 3, 50, 12]);

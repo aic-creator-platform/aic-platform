@@ -1,17 +1,29 @@
 /* AIC Creator Platform: taking access away, and giving it back. Each change and its audit row are written in one
    transaction.
-   - setUserActive: the AIC team deactivates (or reactivates) any account. A deactivated person is signed out at once
-     (their sessions go, and the app treats them as signed out) and can't sign in. Nobody deactivates themselves, and
+   - setUserActive: the AIC team deactivates (or reactivates) any account. A creator's own record follows, as it does
+     the other way round (setCreatorActive), so Users and Creators always say the same. A deactivated person
+     is signed out at once (their sessions go, and the app treats them as signed out) and can't sign in. Nobody deactivates themselves, and
      the last active admin can't be deactivated.
-   - removeTeammate: a brand's owner (or the AIC team) takes someone off the brand. With no other brand to see, their
+   - removeTeammate: a brand's owner (or the AIC team) takes someone off the brand, and off its report emails. With no other brand to see, their
      account is deactivated too.
    - setCreatorActive: the AIC team marks a creator inactive (they keep their figures and statements, and can't sign
      in) or active again.
    - removeFromCampaign: the AIC team takes a creator off a campaign: no retainer from it from then, no new links, and
-     their links on it end (sales from clicks before then still count, as Amazon reports them). */
+     their links on it end (sales from clicks before then still count, as Amazon reports them). An invite still open
+     is closed, so only a new one brings them back; their links then start working again (amazon/links.ts). */
 import 'server-only';
-import { and, eq, isNull, ne, sql } from 'drizzle-orm';
-import { brandMembers, campaignCreators, campaigns, creators, sessions, trackingLinks, users } from '@/db/schema';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import {
+  brandMembers,
+  campaignCreators,
+  campaigns,
+  creators,
+  invites,
+  reportRecipients,
+  sessions,
+  trackingLinks,
+  users,
+} from '@/db/schema';
 import type { Tx } from '@/db/client';
 import { audit } from './audit';
 import { db } from './db';
@@ -39,6 +51,11 @@ export async function setUserActive(actor: Viewer, userId: string, active: boole
       .update(users)
       .set({ deactivatedAt: active ? null : new Date(), updatedAt: new Date() })
       .where(eq(users.id, userId));
+    if (u.role === 'creator')
+      await tx
+        .update(creators)
+        .set({ status: active ? 'active' : 'inactive', updatedAt: new Date() })
+        .where(and(eq(creators.userId, userId), inArray(creators.status, ['active', 'inactive'])));
     if (!active) await signOut(tx, userId);
     await audit(tx, actor, {
       action: active ? 'user.reactivate' : 'user.deactivate',
@@ -71,7 +88,16 @@ export async function removeTeammate(actor: Viewer, brandId: string, userId: str
       .from(brandMembers)
       .where(eq(brandMembers.userId, userId))
       .limit(1);
-    const [u] = await tx.select({ name: users.name, role: users.role }).from(users).where(eq(users.id, userId));
+    const [u] = await tx
+      .select({ name: users.name, role: users.role, email: users.email })
+      .from(users)
+      .where(eq(users.id, userId));
+    if (u)
+      await tx
+        .delete(reportRecipients)
+        .where(
+          and(eq(reportRecipients.brandId, brandId), sql`lower(${reportRecipients.email}) = ${u.email.toLowerCase()}`),
+        );
     // nothing left to see: the account goes quiet too
     if (!other && u?.role === 'brand') {
       await tx.update(users).set({ deactivatedAt: new Date(), updatedAt: new Date() }).where(eq(users.id, userId));
@@ -144,6 +170,17 @@ export async function removeFromCampaign(actor: Viewer, campaignId: string, crea
           eq(trackingLinks.campaignId, campaignId),
           eq(trackingLinks.creatorId, creatorId),
           isNull(trackingLinks.endedAt),
+        ),
+      );
+    await tx
+      .update(invites)
+      .set({ revokedAt: new Date() })
+      .where(
+        and(
+          eq(invites.campaignId, campaignId),
+          eq(invites.creatorId, creatorId),
+          isNull(invites.acceptedAt),
+          isNull(invites.revokedAt),
         ),
       );
     const [cr] = await tx.select({ name: creators.name }).from(creators).where(eq(creators.id, creatorId));

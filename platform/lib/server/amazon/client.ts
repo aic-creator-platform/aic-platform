@@ -181,6 +181,7 @@ export type AmazonErrorKind =
   | 'network'
   | 'request'
   | 'response'
+  | 'incomplete'
   | 'config'
   | 'not-connected'
   | 'needs-choice';
@@ -210,7 +211,7 @@ export class AmazonError extends Error {
   }
   /** worth trying again later (the job queue retries these) */
   get retryable(): boolean {
-    return this.kind === 'throttled' || this.kind === 'server' || this.kind === 'network';
+    return this.kind === 'throttled' || this.kind === 'server' || this.kind === 'network' || this.kind === 'incomplete';
   }
 }
 
@@ -261,6 +262,16 @@ export class AmazonTimeoutError extends AmazonError {
 export class AmazonResponseError extends AmazonError {
   constructor(what: string) {
     super('response', `Amazon sent an answer for ${what} that AIC couldn't read.`);
+  }
+}
+/** The report lacks figures Amazon gave before: an empty or cut-off answer, or another advertiser's report. Nothing is
+    written, so what is stored stays (retryable: the next answer is usually whole). */
+export class AmazonIncompleteError extends AmazonError {
+  constructor() {
+    super(
+      'incomplete',
+      'Amazon’s report was missing most of the figures it gave before, so nothing was changed. If the Amazon account or advertiser was just changed, choose the one this brand’s links were made with.',
+    );
   }
 }
 export class AmazonConfigError extends AmazonError {
@@ -757,6 +768,8 @@ export function liveClient(opts: LiveClientOptions): AmazonClient {
         });
       }
     }
+    // every entry unreadable: Amazon changed the report's shape, and an "empty" report would erase what is stored
+    if (dropped && !total) throw new AmazonResponseError('the performance report');
     if (dropped) {
       console.warn(
         `[amazon] ${groupBy} report: left out ${dropped} entries it could not place (fields: ${droppedKeys})`,
