@@ -68,8 +68,12 @@ export function moneyText(v: number): string {
   return (p.neg ? '−' : '') + '$' + p.dollars + '.' + p.cents;
 }
 
+/** A projected figure for "about …": up to the next 10 from 100, up to a whole number below that. Always up, as a
+    projection is never under what has been reported so far, and its "about" shouldn't read under it either: to the
+    nearest 10, a brand's first purchase showed as "about 0 purchases, 1 reported so far" (18 Dec). The tiny
+    allowance keeps sums like 40.000000001 from rounding up a step (and "+ 0" turns the -0 it gives for 0 into 0). */
 export function round10(v: number): number {
-  return Math.round(v / 10) * 10;
+  return (v < 100 ? Math.ceil(v - 1e-9) : Math.ceil(v / 10 - 1e-9) * 10) + 0;
 }
 
 /** "about $1,230" for a projected figure */
