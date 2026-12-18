@@ -92,6 +92,9 @@ const ACTION: Record<string, [key: string, label: string]> = {
   'amazon.sync_retry': ['amazon.sync_retry', 'Sync retried'],
   'amazon.expired': ['amazon.sync_failed', 'Connection expired'],
   'amazon.csv_import': ['amazon.csv_import', 'CSV imported'],
+  'meta.connect_start': ['meta.connect_start', 'Instagram or Facebook connect started'],
+  'meta.connect_result': ['meta.connect_result', 'Instagram or Facebook connect finished'],
+  'meta.disconnect': ['meta.disconnect', 'Instagram or Facebook disconnected'],
   'api_key.create': ['apikey.created', 'Key created'],
   'api_key.revoke': ['api_key.revoke', 'Key revoked'],
   'application.create': ['application.create', 'Applied'],
@@ -119,6 +122,15 @@ const SETTING_NAME: Record<string, string> = {
 };
 
 const STATUS: Record<string, string> = {
+  // a Meta connect's outcome (meta.connect_result), in the words the creator was shown
+  connected: 'Connected',
+  'no-accounts': 'No accounts to read',
+  'no-instagram': 'No Instagram account on the Page',
+  'missing-permissions': 'Permissions not granted',
+  'account-taken': 'Account already taken',
+  unavailable: 'Connecting not open',
+  denied: 'Cancelled by the creator',
+  expired: 'Took too long',
   open: 'Settling',
   final: 'Final',
   approved: 'Approved',
@@ -129,6 +141,7 @@ const STATUS: Record<string, string> = {
 
 const RATE_KEY: Record<string, string> = {
   manychat: 'ManyChat',
+  growth: 'ManyChat growth',
   linkInBio: 'Link-in-bio',
   fbBio: 'Facebook bio button',
 };

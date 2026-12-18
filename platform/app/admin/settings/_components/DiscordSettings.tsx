@@ -1,7 +1,8 @@
 'use client';
 /* AIC Creator Platform: Discord notifications. The webhook URL is saved with its own button (a saved one shows
-   masked, and leaving it as is keeps it); the two switches save as soon as they change; "Send a test message" posts
-   to the channel straight away, so a wrong URL shows at once. */
+   masked, and leaving it as is keeps it); the three switches (applications, onboarding steps, failed Amazon syncs)
+   save as soon as they change; "Send a test message" posts to the channel straight away, so a wrong URL shows at
+   once. */
 import { useRef, useState } from 'react';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Icon } from '@/components/ui/Icon';
@@ -12,27 +13,37 @@ export function DiscordSettings({
   webhookUrl,
   onApplication,
   onStep,
+  onSyncFail = true,
 }: {
   webhookUrl: string;
   onApplication: boolean;
   onStep: boolean;
+  onSyncFail?: boolean;
 }) {
   const toast = useToast();
   const url = useRef<HTMLInputElement>(null);
   const [app, setApp] = useState(onApplication);
   const [step, setStep] = useState(onStep);
+  const [sync, setSync] = useState(onSyncFail);
   const [busy, setBusy] = useState(false);
-  const flags = (a = app, s = step) => ({ on_application: a ? 'on' : '', on_step: s ? 'on' : '' });
+  const flags = (a = app, s = step, y = sync) => ({
+    on_application: a ? 'on' : '',
+    on_step: s ? 'on' : '',
+    on_sync_fail: y ? 'on' : '',
+  });
 
-  async function saveFlag(next: { a?: boolean; s?: boolean }) {
+  async function saveFlag(next: { a?: boolean; s?: boolean; y?: boolean }) {
     const a = next.a ?? app;
     const s = next.s ?? step;
+    const y = next.y ?? sync;
     setApp(a);
     setStep(s);
-    if (await submit(saveDiscordSettings, flags(a, s))) toast('Saved');
+    setSync(y);
+    if (await submit(saveDiscordSettings, flags(a, s, y))) toast('Saved');
     else {
       setApp(app);
       setStep(step);
+      setSync(sync);
     }
   }
 
@@ -64,6 +75,10 @@ export function DiscordSettings({
         <label className="a-switch">
           <input type="checkbox" role="switch" checked={step} onChange={(e) => saveFlag({ s: e.target.checked })} />
           <span className="a-switch__label">Onboarding step finished</span>
+        </label>
+        <label className="a-switch">
+          <input type="checkbox" role="switch" checked={sync} onChange={(e) => saveFlag({ y: e.target.checked })} />
+          <span className="a-switch__label">Amazon sync failed</span>
         </label>
       </div>
       <div className="m-card__actions">

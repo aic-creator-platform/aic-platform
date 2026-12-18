@@ -7,7 +7,10 @@
    - Campaign and brand defaults edit in the same form (Defaults table, Edit).
    - One Save writes a rule from an effective date on the server (lib/server/commissions.ts); every changed field
      joins the history, and the brand's open statements are worked out again with the new rates.
-   - Unsaved edits: picking someone else asks first, and leaving the page gets the browser's warning. */
+   - Unsaved edits: picking someone else asks first, and leaving the page gets the browser's warning.
+   - Rates go from 0 to 150%. The retainer is a creator's own (defaults carry none, so the field isn't offered
+     there), and it counts on the statement of each month it's in force on the 1st: the form says which month
+     that is for the chosen date. */
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useToast } from '@/components/providers/ToastProvider';
 import { useSession } from '@/components/session/useSession';
@@ -17,6 +20,7 @@ import { submit } from '@/lib/actions';
 import { saveCommissionRule } from '@/lib/actions/forms';
 import type { CommissionChange, CommissionDefault, CommissionSetup, Rates } from '@/lib/data/commissions';
 import { moneyText } from '@/lib/format';
+import { MAX_RATE_PCT } from '@/lib/placements';
 import { useSearchParam } from '@/lib/hooks/useUrl';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { DatePicker } from '@/components/ui/DatePicker';
@@ -25,10 +29,11 @@ type Key = keyof Rates;
 type Values = Record<Key, string>;
 type Target = { kind: 'creator'; key: string } | { kind: 'default'; id: string };
 
-const RATE_ERROR = 'Enter a percentage from 0 to 100.';
+const RATE_ERROR = 'Enter a percentage from 0 to ' + MAX_RATE_PCT + '.';
 const MONEY_ERROR = 'Enter an amount of $0 or more.';
 const ROWS: { key: Key; icon: string; label: string }[] = [
   { key: 'mc', icon: 'i-chat', label: 'ManyChat' },
+  { key: 'mcg', icon: 'i-chart', label: 'ManyChat growth' },
   { key: 'lib', icon: 'i-bio', label: 'Link-in-bio' },
   { key: 'fb', icon: 'i-tap', label: 'Facebook bio button' },
   { key: 'ret', icon: 'i-file', label: 'Monthly retainer' },
@@ -39,16 +44,20 @@ const defaultId = (d: CommissionDefault) => d.campaignId ?? d.brandId;
 const defaultLabel = (d: CommissionDefault) => (d.campaign ? d.campaign + ' default' : d.brand + ' default');
 const valuesOf = (r: Rates): Values => ({
   mc: String(r.mc),
+  mcg: String(r.mcg),
   lib: String(r.lib),
   fb: String(r.fb),
   ret: r.ret.toFixed(2),
 });
-const shown = (k: Key, v: string) => (k === 'ret' ? moneyText(parseFloat(v) || 0) : v + '%');
+/** a typed amount ("$1,250", "500.00") as a number; NaN when it isn't one */
+const amount = (v: string) => parseFloat(v.replace(/[$,\s]/g, ''));
+const shown = (k: Key, v: string) => (k === 'ret' ? moneyText(amount(v) || 0) : v + '%');
 const ratesOf = (v: Values): Rates => ({
   mc: parseFloat(v.mc),
+  mcg: parseFloat(v.mcg),
   lib: parseFloat(v.lib),
   fb: parseFloat(v.fb),
-  ret: parseFloat(v.ret) || 0,
+  ret: amount(v.ret) || 0,
 });
 
 /** the summary line for a set of rates */
@@ -58,12 +67,38 @@ export function ruleSummary(who: string, r: Rates): string {
     ' earns ' +
     r.mc +
     '% of ManyChat sales, ' +
+    r.mcg +
+    '% of ManyChat growth sales, ' +
     r.lib +
     '% of link-in-bio sales and ' +
     r.fb +
     '% of Facebook bio button sales' +
     (r.ret > 0 ? ', plus a ' + moneyText(r.ret) + ' monthly retainer.' : '.')
   );
+}
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+/** the first statement month a retainer from this date counts on: a retainer counts for each month it's in force
+    on the 1st (lib/server/money/rules.ts), so from the 1st it's that month, otherwise the next */
+export function firstRetainerMonth(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const month = d === 1 ? m : m === 12 ? 1 : m + 1;
+  const year = d === 1 || m < 12 ? y : y + 1;
+  return MONTH_NAMES[month - 1] + ' ' + year;
 }
 
 function dateText(iso: string): string {
@@ -133,10 +168,14 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
   const base = creator ? inherited(creator.key) : undefined;
   const override = creator ? overrides[creator.key] : undefined;
   const stored: Values = valuesOf(
-    editingDefault?.rates ?? override?.rates ?? base?.rates ?? { mc: 10, lib: 8, fb: 8, ret: 0 },
+    editingDefault?.rates ?? override?.rates ?? base?.rates ?? { mc: 10, mcg: 10, lib: 8, fb: 8, ret: 0 },
   );
   const values = edits ?? stored;
-  const dirty = edits !== null && ROWS.some(({ key }) => edits[key] !== stored[key]);
+  // a default carries no retainer: retainers are each creator's own
+  const rows = editingDefault ? ROWS.filter(({ key }) => key !== 'ret') : ROWS;
+  // the same retainer typed another way ("$500" for "500.00") is no change
+  const same = (k: Key, a: string, b: string) => (k === 'ret' ? (amount(a) || 0) === (amount(b) || 0) : a === b);
+  const dirty = edits !== null && rows.some(({ key }) => !same(key, edits[key], stored[key]));
   const who = creator?.name ?? (editingDefault ? defaultLabel(editingDefault) : '');
 
   /* leaving the page with unsaved edits gets the browser's own warning */
@@ -172,14 +211,15 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const bad: Partial<Record<Key, string>> = {};
-    for (const { key } of ROWS) {
-      const n = parseFloat(values[key]);
+    for (const { key } of rows) {
+      const raw = values[key].trim().replace(/[$,\s]/g, '');
+      const n = parseFloat(raw);
       if (key === 'ret') {
-        if (values[key].trim() && (isNaN(n) || n < 0)) bad[key] = MONEY_ERROR;
-      } else if (!values[key].trim() || isNaN(n) || n < 0 || n > 100) bad[key] = RATE_ERROR;
+        if (raw && (!/^\d+(\.\d{1,2})?$/.test(raw) || n < 0)) bad[key] = MONEY_ERROR;
+      } else if (!raw || !/^\d{1,3}(\.\d{1,2})?$/.test(raw) || n < 0 || n > MAX_RATE_PCT) bad[key] = RATE_ERROR;
     }
     setErrors(bad);
-    const first = ROWS.find(({ key }) => bad[key]);
+    const first = rows.find(({ key }) => bad[key]);
     if (first) {
       document.getElementById('r-' + first.key)?.focus();
       return;
@@ -191,6 +231,7 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
       rate_manychat: values.mc.trim(),
       rate_link_in_bio: values.lib.trim(),
       rate_facebook_bio_button: values.fb.trim(),
+      rate_manychat_growth: values.mcg.trim(),
       retainer: editingDefault ? '0' : values.ret.trim() || '0',
       effective_from: effective,
     };
@@ -201,15 +242,17 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
     }
     if (!(await submit(saveCommissionRule, fields))) return;
     const from = dateText(effective);
-    const changes: CommissionChange[] = ROWS.filter(({ key }) => values[key] !== stored[key]).map(({ key, label }) => ({
-      when: 'Just now',
-      who: me.name,
-      subject: who,
-      field: label,
-      from: shown(key, stored[key]),
-      to: shown(key, values[key]),
-      effectiveFrom: from,
-    }));
+    const changes: CommissionChange[] = rows
+      .filter(({ key }) => !same(key, values[key], stored[key]))
+      .map(({ key, label }) => ({
+        when: 'Just now',
+        who: me.name,
+        subject: who,
+        field: label,
+        from: shown(key, stored[key]),
+        to: shown(key, values[key]),
+        effectiveFrom: from,
+      }));
     const rates = ratesOf(values);
     if (editingDefault) {
       setDefaults((ds) => ds.map((d) => (d === editingDefault ? { ...d, rates, effectiveFrom: from } : d)));
@@ -225,10 +268,16 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
     setHistory((h) => [...changes, ...h]);
     setEdits(null);
     setQuery('');
-    toast('Saved. The new rates apply from ' + from + '.');
+    const retainerChanged = !editingDefault && !same('ret', values.ret, stored.ret) && amount(values.ret) > 0;
+    toast(
+      'Saved. The new rates apply from ' +
+        from +
+        (retainerChanged ? '; the retainer first counts on the ' + firstRetainerMonth(effective) + ' statement.' : '.'),
+    );
   }
 
-  const isOverride = (k: Key) => !!creator && !!base && parseFloat(values[k]) !== base.rates[k];
+  const isOverride = (k: Key) =>
+    !!creator && !!base && (k === 'ret' ? amount(values[k]) || 0 : parseFloat(values[k])) !== base.rates[k];
   const customCount = (d: CommissionDefault) => Object.keys(overrides).filter((n) => inherited(n) === d).length;
 
   return (
@@ -336,7 +385,7 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
             </span>
           )}
         </div>
-        {ROWS.map(({ key, icon, label }) => {
+        {rows.map(({ key, icon, label }) => {
           const rate = key !== 'ret';
           const input = (
             <input
@@ -347,7 +396,7 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
               value={values[key]}
               onChange={(e) => setField(key, e.target.value)}
               aria-invalid={errors[key] ? 'true' : 'false'}
-              aria-describedby={'r-' + key + '-err r-' + key + '-def'}
+              aria-describedby={'r-' + key + '-err r-' + key + '-def' + (key === 'ret' ? ' r-ret-when' : '')}
             />
           );
           return (
@@ -384,6 +433,16 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
               <p className="a-field__error m-rule__err" id={'r-' + key + '-err'}>
                 {errors[key] ?? ''}
               </p>
+              {key === 'ret' && (
+                <p className="a-field__help m-rule__err" id={'r-ret-when'}>
+                  {'Paid on each monthly statement it’s in force on the 1st. From ' +
+                    dateText(effective) +
+                    ', it first counts on the ' +
+                    firstRetainerMonth(effective) +
+                    ' statement' +
+                    (effective.endsWith('-01') ? '.' : ': to include this month, set the date to the 1st.')}
+                </p>
+              )}
             </div>
           );
         })}
@@ -430,9 +489,9 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
               <tr>
                 <th scope="col">Default</th>
                 <th scope="col">ManyChat</th>
+                <th scope="col">ManyChat growth</th>
                 <th scope="col">Link-in-bio</th>
                 <th scope="col">Facebook bio button</th>
-                <th scope="col">Retainer</th>
                 <th scope="col">In force since</th>
                 <th scope="col">Custom rates</th>
                 <th scope="col">
@@ -448,9 +507,9 @@ export function CommissionRules({ setup, initial, today }: { setup: CommissionSe
                     <small>{d.campaign ? d.brand : 'Brand default'}</small>
                   </th>
                   <td>{d.rates.mc}%</td>
+                  <td>{d.rates.mcg}%</td>
                   <td>{d.rates.lib}%</td>
                   <td>{d.rates.fb}%</td>
-                  <td>{moneyText(d.rates.ret)}</td>
                   <td>{d.effectiveFrom}</td>
                   <td>{customCount(d)}</td>
                   <td>

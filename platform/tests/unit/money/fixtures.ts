@@ -10,8 +10,13 @@ import type { Viewer } from '@/lib/server/viewer';
 import { uid } from '../support/db';
 
 export const SETTINGS: MoneySettings = { base: 'promoted', lockAfterDays: 14, timezone: 'UTC' };
-export const PLACEMENTS: Placement[] = ['manychat', 'link-in-bio', 'facebook-bio-button'];
-const CODE: Record<Placement, string> = { manychat: 'mc', 'link-in-bio': 'lib', 'facebook-bio-button': 'fb' };
+export const PLACEMENTS: Placement[] = ['manychat', 'manychat-growth', 'link-in-bio', 'facebook-bio-button'];
+const CODE: Record<Placement, string> = {
+  manychat: 'mc',
+  'link-in-bio': 'lib',
+  'facebook-bio-button': 'fb',
+  'manychat-growth': 'mcg',
+};
 
 export async function closeDb() {
   await db().$client.end();
@@ -48,9 +53,10 @@ export async function makeWorld(
     creators?: number;
     names?: string[];
     brandName?: string;
-    brandRule?: [number, number, number] | null;
+    /** ManyChat, link-in-bio, Facebook bio button and (default: the ManyChat rate) ManyChat growth, in bps */
+    brandRule?: [number, number, number, number?] | null;
     /** the campaign's own rates; left out, the campaign follows the brand's rules (null rates) */
-    campaignRates?: [number, number, number];
+    campaignRates?: [number, number, number, number?];
     /** enrol each creator on the campaign, active since 2020 (default true): retainers need it */
     enrol?: boolean;
   } = {},
@@ -61,13 +67,14 @@ export async function makeWorld(
     .values({ slug: 'b-' + id, name: opts.brandName ?? 'Brand ' + id, initials: 'BR' })
     .returning({ id: s.brands.id });
   if (opts.brandRule !== null) {
-    const [mc, lib, fb] = opts.brandRule ?? [1000, 800, 600];
+    const [mc, lib, fb, growth = mc] = opts.brandRule ?? [1000, 800, 600];
     await db().insert(s.commissionRules).values({
       brandId: brand.id,
       effectiveFrom: '2020-01-01',
       rateManychatBps: mc,
       rateLinkInBioBps: lib,
       rateFbBioBps: fb,
+      rateManychatGrowthBps: growth,
     });
   }
   const cr = opts.campaignRates ?? null;
@@ -83,6 +90,7 @@ export async function makeWorld(
       rateManychatBps: cr ? cr[0] : null,
       rateLinkInBioBps: cr ? cr[1] : null,
       rateFbBioBps: cr ? cr[2] : null,
+      rateManychatGrowthBps: cr ? (cr[3] ?? cr[0]) : null,
     })
     .returning({ id: s.campaigns.id });
   const count = opts.names?.length ?? opts.creators ?? 1;
@@ -161,6 +169,7 @@ export async function addCampaign(
       rateManychatBps: opts.rates ? opts.rates[0] : null,
       rateLinkInBioBps: opts.rates ? opts.rates[1] : null,
       rateFbBioBps: opts.rates ? opts.rates[2] : null,
+      rateManychatGrowthBps: opts.rates ? opts.rates[0] : null,
     })
     .returning({ id: s.campaigns.id });
   return c.id;
@@ -206,6 +215,7 @@ export async function creatorCampaignRule(
     rateManychatBps: rates[0],
     rateLinkInBioBps: rates[1],
     rateFbBioBps: rates[2],
+    rateManychatGrowthBps: rates[0],
     retainerCents,
   });
 }
@@ -235,6 +245,7 @@ export async function creatorRule(
     rateManychatBps: rates[0],
     rateLinkInBioBps: rates[1],
     rateFbBioBps: rates[2],
+    rateManychatGrowthBps: rates[0],
     retainerCents,
   });
 }
@@ -254,6 +265,7 @@ export async function campaignRule(
     rateManychatBps: rates[0],
     rateLinkInBioBps: rates[1],
     rateFbBioBps: rates[2],
+    rateManychatGrowthBps: rates[0],
     retainerCents,
   });
 }

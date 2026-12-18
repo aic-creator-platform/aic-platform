@@ -39,9 +39,13 @@ describe('commissionCents', () => {
     expect(commissionCents(900_719_925_474_099, 3333)).toBe(300_209_951_160_517); // 3.0020995116051720...e14 -> ...517
   });
 
+  it('prices rates above 100%, up to 150%', () => {
+    expect(commissionCents(10_000, 15_000)).toBe(15_000);
+    expect(commissionCents(1_999, 12_500)).toBe(2_499);
+  });
   it('refuses rates and bases outside the rules', () => {
     expect(() => commissionCents(100, -1)).toThrow();
-    expect(() => commissionCents(100, 10_001)).toThrow();
+    expect(() => commissionCents(100, 15_001)).toThrow();
     expect(() => commissionCents(100, 12.5)).toThrow();
     expect(() => commissionCents(1.5, 100)).toThrow();
   });

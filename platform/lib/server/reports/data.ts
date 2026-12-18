@@ -27,9 +27,11 @@ import {
   type Period,
 } from './periods';
 
-export const PLACEMENT_ORDER: PlacementKind[] = ['manychat', 'link-in-bio', 'facebook-bio-button'];
+import { PLACEMENT_ORDER } from '@/lib/placements';
+export { PLACEMENT_ORDER };
 export const PLACE_NAMES: Record<PlacementKind, string> = {
   manychat: 'ManyChat',
+  'manychat-growth': 'ManyChat growth',
   'link-in-bio': 'Link-in-bio',
   'facebook-bio-button': 'Facebook bio button',
 };

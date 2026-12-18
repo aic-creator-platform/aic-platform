@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { z } from 'zod';
@@ -28,6 +28,8 @@ import {
 import { dayNames } from '@/lib/format';
 import { getFormWeeks } from './public';
 import { ROUTES, STANDIN } from '@/lib/routes';
+import { PLACE_KEYS } from '@/lib/overview';
+import { PLACEMENT_ORDER } from '@/lib/placements';
 import type {
   ApiKey,
   BrandInvite,
@@ -36,6 +38,7 @@ import type {
   CampaignDetail,
   OverviewCreator,
   OverviewPlacement,
+  PlaceKey,
   PlacementKind,
   SearchIndex,
   SearchItem,
@@ -110,11 +113,18 @@ export async function getBrandPeriod(): Promise<{ days: string[]; finalDays: num
 
 /* ---- display helpers ---- */
 
-const PLACES: PlacementKind[] = ['manychat', 'link-in-bio', 'facebook-bio-button'];
-const PLACE_KEY: Record<PlacementKind, 'mc' | 'lib' | 'fb'> = {
+const PLACES: PlacementKind[] = PLACEMENT_ORDER;
+const PLACE_KEY: Record<PlacementKind, PlaceKey> = {
   manychat: 'mc',
+  'manychat-growth': 'mcg',
   'link-in-bio': 'lib',
   'facebook-bio-button': 'fb',
+};
+const KIND_OF: Record<PlaceKey, PlacementKind> = {
+  mc: 'manychat',
+  mcg: 'manychat-growth',
+  lib: 'link-in-bio',
+  fb: 'facebook-bio-button',
 };
 const n = (v: unknown) => Number(v ?? 0) || 0;
 const int = (v: number) => Math.round(v).toLocaleString('en-US');
@@ -131,22 +141,10 @@ const handleOf = (h: string | null, slug: string) => (h ? h.replace(/^@/, '') : 
 /** "Dec 31", or "Not set" for an open-ended campaign */
 const endLabel = (d: string | null) => (d ? shortDate(d) : 'Not set');
 
-const PORTRAITS = [
-  'creator-curls-outdoor-96.webp',
-  'creator-gimbal-grey-square-96.webp',
-  'creator-glasses-green-tee-96.webp',
-  'creator-hand-chin-teal-96.webp',
-  'creator-long-hair-park-96.webp',
-  'creator-phone-call-cream-96.webp',
-  'creator-red-hair-beanie-96.webp',
-  'creator-ring-light-phone-96.webp',
-];
-/** a creator's square portrait under /images/creators: their own file when it is one, else a stock one by slug */
-function portrait(photoKey: string | null, slug: string): string {
-  if (photoKey && /^[\w.-]+\.(webp|jpe?g|png)$/i.test(photoKey)) return photoKey;
-  let h = 0;
-  for (const ch of slug) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return PORTRAITS[h % PORTRAITS.length];
+/** a creator's square portrait under /images/creators when they have one; '' otherwise (the screen shows their
+    initials: a real creator never wears a stock face) */
+function portrait(photoKey: string | null): string {
+  return photoKey && /^[\w.-]+\.(webp|jpe?g|png)$/i.test(photoKey) ? photoKey : '';
 }
 
 /** six weekly pills from seven weeks of sales (oldest first): up, level or down on the week before, by daily
@@ -545,9 +543,18 @@ export async function getShowcaseOverview(): Promise<BrandOverviewData> {
 
 /** Overview: the last 30 days by day for each funnel metric (final, then settling with an estimate of where each
     settling day ends up), sales by placement, and the top creators with their weekly form. */
-export async function getBrandOverview(brandRef: string): Promise<BrandOverviewData> {
+export async function getBrandOverview(brandRef: string, campaignSlug?: string): Promise<BrandOverviewData> {
   if (await showcaseFor(brandRef)) return getShowcaseOverview();
   const { b } = await brandFor(brandRef);
+  // the campaign filter (?campaign=<slug>): one campaign's figures, or every campaign's
+  const camps = (await db().execute(sql`
+    select id, slug, name from campaigns where brand_id = ${b.id} and status <> 'archived' order by starts_on desc, name`)) as unknown as {
+    id: string;
+    slug: string;
+    name: string;
+  }[];
+  const camp = campaignSlug ? (camps.find((c) => c.slug === campaignSlug) ?? null) : null;
+  const inCamp = (col: SQL) => (camp ? sql`and ${col} = ${camp.id}` : sql``);
   const today = todayIso();
   const cut = finalCutoff(today);
   const fw = formWeekStarts(today);
@@ -563,12 +570,12 @@ export async function getBrandOverview(brandRef: string): Promise<BrandOverviewD
         sum(m.clicks)::int as clicks, sum(m.detail_page_views)::int as dpv, sum(m.add_to_carts)::int as atc,
         sum(m.purchases)::int as purchases, sum(m.units_sold)::int as units, sum(m.sales_cents)::float8 as sales
       from all_daily_metrics m
-      where m.brand_id = ${b.id} and m.day >= ${from}::date and m.day < ${today}::date
+      where m.brand_id = ${b.id} and m.day >= ${from}::date and m.day < ${today}::date ${inCamp(sql`m.campaign_id`)}
       group by m.creator_id, m.placement, m.day`) as unknown as Promise<Record<string, unknown>[]>,
     db().execute(sql`
       select cr.id, cr.name, cr.handle, cr.slug, cr.photo_key, cc.status
       from campaign_creators cc join campaigns c on c.id = cc.campaign_id join creators cr on cr.id = cc.creator_id
-      where c.brand_id = ${b.id}`) as unknown as Promise<Record<string, unknown>[]>,
+      where c.brand_id = ${b.id} ${inCamp(sql`c.id`)}`) as unknown as Promise<Record<string, unknown>[]>,
   ]);
 
   const idx = new Map(days.map((d, i) => [d, i]));
@@ -580,8 +587,10 @@ export async function getBrandOverview(brandRef: string): Promise<BrandOverviewD
 
   type Fig = { fin: number; rep: number; clk: number; setClk: number; rank: number; weeks: number[] };
   const blank = (): Fig => ({ fin: 0, rep: 0, clk: 0, setClk: 0, rank: 0, weeks: new Array(7).fill(0) });
-  const byPlace = new Map<string, Fig>(['mc', 'lib', 'fb'].map((k) => [k, blank()]));
-  const byCreator = new Map<string, Record<'mc' | 'lib' | 'fb', Fig>>();
+  type PerPlace = Record<PlaceKey, Fig>;
+  const blanks = (): PerPlace => ({ mc: blank(), mcg: blank(), lib: blank(), fb: blank() });
+  const byPlace = new Map<string, Fig>(PLACE_KEYS.map((k) => [k, blank()]));
+  const byCreator = new Map<string, PerPlace>();
 
   for (const r of rows) {
     const day = String(r.day);
@@ -602,7 +611,7 @@ export async function getBrandOverview(brandRef: string): Promise<BrandOverviewD
     if (!r.placement) continue;
     const key = PLACE_KEY[r.placement as PlacementKind];
     const cid = String(r.creator_id);
-    const c = byCreator.get(cid) ?? { mc: blank(), lib: blank(), fb: blank() };
+    const c = byCreator.get(cid) ?? blanks();
     byCreator.set(cid, c);
     for (const f of [byPlace.get(key)!, c[key]]) {
       if (i !== undefined) {
@@ -635,17 +644,13 @@ export async function getBrandOverview(brandRef: string): Promise<BrandOverviewD
   /* a placement's or creator's share of the uplift follows its share of the settling clicks */
   const projOf = (f: Fig) => f.rep + (setClicks ? ((projSettling - repSettling) * f.setClk) / setClicks : 0);
 
-  const placements: OverviewPlacement[] = (
-    [
-      ['mc', 'manychat'],
-      ['lib', 'link-in-bio'],
-      ['fb', 'facebook-bio-button'],
-    ] as const
-  ).map(([id, kind]) => {
+  // the growth link shows once a brand has one, so a brand without it isn't shown an empty row
+  const hasGrowth = byPlace.get('mcg')!.clk > 0 || byPlace.get('mcg')!.rank > 0 || byPlace.get('mcg')!.fin > 0;
+  const placements: OverviewPlacement[] = PLACE_KEYS.filter((id) => id !== 'mcg' || hasGrowth).map((id) => {
     const f = byPlace.get(id)!;
     return {
       id,
-      name: PLACEMENT_NAME[kind],
+      name: PLACEMENT_NAME[KIND_OF[id]],
       clicks: f.clk,
       fin: dollars(f.fin),
       rep: dollars(f.rep),
@@ -654,20 +659,20 @@ export async function getBrandOverview(brandRef: string): Promise<BrandOverviewD
   });
 
   const info = new Map(people.map((p) => [String(p.id), p]));
-  const total = (c: Record<'mc' | 'lib' | 'fb', Fig>, k: 'fin' | 'rank') =>
-    c.mc[k] + c.lib[k] + c.fb[k] + (k === 'fin' ? c.mc.rep + c.lib.rep + c.fb.rep : 0);
+  const each = (c: PerPlace, f: (x: Fig) => number) => PLACE_KEYS.reduce((a, k) => a + f(c[k]), 0);
+  const total = (c: PerPlace, k: 'fin' | 'rank') => each(c, (x) => x[k] + (k === 'fin' ? x.rep : 0));
   const top = [...byCreator.entries()]
-    .filter(([id, c]) => info.has(id) && (total(c, 'fin') > 0 || c.mc.clk + c.lib.clk + c.fb.clk > 0))
+    .filter(([id, c]) => info.has(id) && (total(c, 'fin') > 0 || each(c, (x) => x.clk) > 0))
     .sort((a, b2) => total(b2[1], 'fin') - total(a[1], 'fin'))
     .slice(0, 8);
   const creators: OverviewCreator[] = top.map(([id, c]) => {
     const p = info.get(id)!;
-    const per = (f: (x: Fig) => number) => ({ mc: f(c.mc), lib: f(c.lib), fb: f(c.fb) });
-    const allWeeks = c.mc.weeks.map((w, k) => w + c.lib.weeks[k] + c.fb.weeks[k]);
+    const per = (f: (x: Fig) => number) => ({ mc: f(c.mc), mcg: f(c.mcg), lib: f(c.lib), fb: f(c.fb) });
+    const allWeeks = c.mc.weeks.map((_w, k) => each(c, (x) => x.weeks[k]));
     return {
       n: String(p.name),
       h: handleOf(p.handle as string | null, String(p.slug)),
-      img: portrait((p.photo_key as string | null) ?? null, String(p.slug)),
+      img: portrait((p.photo_key as string | null) ?? null),
       fin: per((x) => dollars(x.fin)),
       rep: per((x) => dollars(x.rep)),
       proj: per((x) => dollars(projOf(x))),
@@ -675,6 +680,7 @@ export async function getBrandOverview(brandRef: string): Promise<BrandOverviewD
       form: {
         all: formOf(allWeeks, fw.daysIn),
         mc: formOf(c.mc.weeks, fw.daysIn),
+        mcg: formOf(c.mcg.weeks, fw.daysIn),
         lib: formOf(c.lib.weeks, fw.daysIn),
         fb: formOf(c.fb.weeks, fw.daysIn),
       },
@@ -684,10 +690,9 @@ export async function getBrandOverview(brandRef: string): Promise<BrandOverviewD
   /* last week's position for each of this week's positions: the same creators ranked on the 30 days ending a week
      ago */
   const lastWeek = {} as BrandOverviewData['lastWeek'];
-  for (const place of ['all', 'mc', 'lib', 'fb'] as const) {
-    const now = (c: Record<'mc' | 'lib' | 'fb', Fig>) =>
-      place === 'all' ? total(c, 'fin') : c[place].fin + c[place].rep;
-    const then = (c: Record<'mc' | 'lib' | 'fb', Fig>) => (place === 'all' ? total(c, 'rank') : c[place].rank);
+  for (const place of ['all', ...PLACE_KEYS] as const) {
+    const now = (c: PerPlace) => (place === 'all' ? total(c, 'fin') : c[place].fin + c[place].rep);
+    const then = (c: PerPlace) => (place === 'all' ? total(c, 'rank') : c[place].rank);
     const nowOrder = top.map((_t, i) => i).sort((a, b2) => now(top[b2][1]) - now(top[a][1]));
     const thenOrder = top.map((_t, i) => i).sort((a, b2) => then(top[b2][1]) - then(top[a][1]));
     lastWeek[place] = nowOrder.map((ci) => thenOrder.indexOf(ci));
@@ -721,6 +726,8 @@ export async function getBrandOverview(brandRef: string): Promise<BrandOverviewD
     csvName: b.slug + '-overview-',
     change30,
     creatorCount: new Set(people.filter((p) => p.status === 'active').map((p) => String(p.id))).size,
+    campaigns: camps.map((c) => ({ slug: c.slug, name: c.name })),
+    campaign: camp?.slug ?? null,
     formWeeks: fw.starts.slice(1).map((s) => shortDate(s)),
   };
 }
@@ -855,7 +862,10 @@ export async function listCampaignProducts(brandRef: string): Promise<TableData>
     rows: camps.map((c) => [
       c.name,
       c.productName,
-      productPhoto(c.productImageKey, c.id).replace(/\.(jpe?g|png|webp)$/i, ''),
+      // the table adds ".jpg" to a file under /images; an https image link is used as it is
+      /^https:\/\//.test(productPhoto(c.productImageKey))
+        ? productPhoto(c.productImageKey)
+        : productPhoto(c.productImageKey).replace(/\.(jpe?g|png|webp)$/i, ''),
     ]),
   };
 }
@@ -897,7 +907,19 @@ export async function listCampaignCreators(campaignId: CampaignId): Promise<Tabl
   ).sort((a, b) => b.fin + b.settling - (a.fin + a.settling));
   const seen = new Set(groups.map((g) => g.first.creatorId));
   return {
-    head: ['Creator', 'Handle', 'Placements', 'Clicks', 'Purchases', 'Final sales', 'Settling', 'Form'],
+    // Id and Campaign id: hidden, for the admin's Remove from campaign
+    head: [
+      'Creator',
+      'Handle',
+      'Placements',
+      'Clicks',
+      'Purchases',
+      'Final sales',
+      'Settling',
+      'Form',
+      'Id',
+      'Campaign id',
+    ],
     rows: groups
       .map((g) => [
         g.first.creator,
@@ -908,6 +930,8 @@ export async function listCampaignCreators(campaignId: CampaignId): Promise<Tabl
         cents(g.fin),
         cents(g.settling),
         formText(formOf(g.weeks, daysIn)),
+        g.first.creatorId,
+        c.id,
       ])
       .concat(
         enrolled
@@ -921,6 +945,8 @@ export async function listCampaignCreators(campaignId: CampaignId): Promise<Tabl
             cents(0),
             cents(0),
             formText(formOf(new Array(daysIn.length).fill(0), daysIn)),
+            String(r.id),
+            c.id,
           ]),
       ),
   };
@@ -1130,11 +1156,11 @@ export async function listBrandTeam(brandRef: string): Promise<TableData> {
   const { b } = await brandFor(brandRef);
   const [people, invited] = await Promise.all([
     db().execute(sql`
-      select u.name, u.email, u.last_active_at
+      select u.id, u.name, u.email, u.last_active_at, bm.role
       from brand_members bm join users u on u.id = bm.user_id
       where bm.brand_id = ${b.id} and u.deactivated_at is null
       order by bm.role, u.name`) as unknown as Promise<
-      { name: string; email: string; last_active_at: Date | string | null }[]
+      { id: string; name: string; email: string; last_active_at: Date | string | null; role: string }[]
     >,
     db().execute(sql`
       select distinct on (i.email) coalesce(i.name, '') as name, i.email, i.created_at
@@ -1146,12 +1172,27 @@ export async function listBrandTeam(brandRef: string): Promise<TableData> {
       { name: string; email: string; created_at: Date | string }[]
     >,
   ]);
+  // Role (Owner, Member, Invited) and the Ids are for the screens' Remove button: hidden columns
   return {
-    head: ['Name', 'Email', 'Last active'],
+    head: ['Name', 'Email', 'Last active', 'Role', 'Id', 'Brand id'],
     rows: people
-      .map((p) => [p.name, p.email, p.last_active_at ? ago(new Date(p.last_active_at)) : 'Not yet'])
+      .map((p) => [
+        p.name,
+        p.email,
+        p.last_active_at ? ago(new Date(p.last_active_at)) : 'Not yet',
+        p.role === 'owner' ? 'Owner' : 'Member',
+        p.id,
+        b.id,
+      ])
       .concat(
-        invited.map((i) => [i.name || i.email.split('@')[0], i.email, 'Invited ' + shortDate(new Date(i.created_at))]),
+        invited.map((i) => [
+          i.name || i.email.split('@')[0],
+          i.email,
+          'Invited ' + shortDate(new Date(i.created_at)),
+          'Invited',
+          '',
+          b.id,
+        ]),
       ),
   };
 }

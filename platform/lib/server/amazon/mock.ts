@@ -61,6 +61,7 @@ const MOCK_DEFAULT_PUBLISHER: Record<Placement, string> = {
   manychat: '9101',
   'link-in-bio': '9102',
   'facebook-bio-button': '9103',
+  'manychat-growth': '9101',
 };
 
 const MARKETS: Record<Region, [country: string, currency: string, tz: string, marketplace: string][]> = {

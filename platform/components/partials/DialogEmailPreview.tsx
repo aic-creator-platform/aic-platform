@@ -1,10 +1,12 @@
-/* AIC Creator Platform: Send a test: the weekly and monthly email reports one brand receives (lib/data). */
+/* AIC Creator Platform: Send a test: the weekly and monthly email reports one brand receives (lib/data), and
+   buttons that email each one to the person looking. */
 import { MonthlyReport } from '@/emails/MonthlyReport';
 import { WeeklyReport } from '@/emails/WeeklyReport';
 import { DialogClose, DialogX } from '@/components/ui/Dialog';
 import { ModalDialog } from '@/components/ui/Dialogs';
 import { Tab, TabPanel, Tabs } from '@/components/ui/Tabs';
 import { getMonthlyReport, getWeeklyReport } from '@/lib/data';
+import { SendTestReport } from './SendTestReport';
 
 export async function DialogEmailPreview({ brandId }: { brandId: string }) {
   const [weekly, monthly] = await Promise.all([getWeeklyReport(brandId), getMonthlyReport(brandId)]);
@@ -35,6 +37,8 @@ export async function DialogEmailPreview({ brandId }: { brandId: string }) {
         </Tabs>
       </div>
       <div className="m-dialog__foot">
+        <SendTestReport report="weekly">Email me the weekly report</SendTestReport>
+        <SendTestReport report="monthly">Email me the monthly report</SendTestReport>
         <DialogClose className="a-button -primary">Close</DialogClose>
       </div>
     </ModalDialog>

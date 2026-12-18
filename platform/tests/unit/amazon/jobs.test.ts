@@ -87,7 +87,8 @@ describe.skipIf(!hasDb)('amazon jobs', () => {
     await enrol(db, c.id, creator, 'job-' + uid());
     await AMAZON_JOBS['amazon.links']({ campaignId: c.id, creatorId: creator }, { jobId: 0 });
     const links = await db.select().from(s.trackingLinks).where(eq(s.trackingLinks.creatorId, creator));
-    expect(links).toHaveLength(1);
+    // ManyChat brings the ManyChat growth link
+    expect(links.map((l) => l.placement).sort()).toEqual(['manychat', 'manychat-growth']);
     await AMAZON_JOBS['amazon.links-brand']({ brandId: ids.connected }, { jobId: 0 });
     await expect(AMAZON_JOBS['amazon.sync']({ brandId: 'not-a-uuid' }, { jobId: 0 })).rejects.toThrow();
   });

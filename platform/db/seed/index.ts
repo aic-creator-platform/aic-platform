@@ -71,9 +71,19 @@ function dateOf(label: string): string {
 }
 const bps = (pct: number) => Math.round(pct * 100);
 
-const PLACEMENT_CODE: Record<Placement, string> = { manychat: 'mc', 'link-in-bio': 'lib', 'facebook-bio-button': 'fb' };
+const PLACEMENT_CODE: Record<Placement, string> = {
+  manychat: 'mc',
+  'link-in-bio': 'lib',
+  'facebook-bio-button': 'fb',
+  'manychat-growth': 'mcg',
+};
 /** share of a creator's clicks each placement brings */
-const PLACEMENT_WEIGHT: Record<Placement, number> = { manychat: 0.46, 'link-in-bio': 0.34, 'facebook-bio-button': 0.2 };
+const PLACEMENT_WEIGHT: Record<Placement, number> = {
+  manychat: 0.38,
+  'link-in-bio': 0.34,
+  'facebook-bio-button': 0.2,
+  'manychat-growth': 0.08,
+};
 
 async function main() {
   const { db, client } = createDb(URL_, { max: 4 });
@@ -243,6 +253,7 @@ async function main() {
           rateManychatBps: own ? rates.manychat : null,
           rateLinkInBioBps: own ? rates['link-in-bio'] : null,
           rateFbBioBps: own ? rates['facebook-bio-button'] : null,
+          rateManychatGrowthBps: own ? rates.manychat : null,
           aaCampaignId: aa,
           createdBy: leeId,
         })
@@ -265,6 +276,7 @@ async function main() {
       rateManychatBps: 1000,
       rateLinkInBioBps: 800,
       rateFbBioBps: 600,
+      rateManychatGrowthBps: 1000,
       note: 'Platform default',
       createdBy: leeId,
     });
@@ -276,6 +288,7 @@ async function main() {
         rateManychatBps: bps(d.rates.mc),
         rateLinkInBioBps: bps(d.rates.lib),
         rateFbBioBps: bps(d.rates.fb),
+        rateManychatGrowthBps: bps(d.rates.mc),
         retainerCents: Math.round(d.rates.ret * 100),
         createdBy: leeId,
       });
@@ -352,6 +365,7 @@ async function main() {
         rateManychatBps: bps(o.rates.mc),
         rateLinkInBioBps: bps(o.rates.lib),
         rateFbBioBps: bps(o.rates.fb),
+        rateManychatGrowthBps: bps(o.rates.mc),
         retainerCents: Math.round(o.rates.ret * 100),
         createdBy: leeId,
       });

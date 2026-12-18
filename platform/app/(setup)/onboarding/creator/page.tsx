@@ -34,7 +34,12 @@ const ACCOUNT_RULES = { email: { error: 'Enter an email we can reply to.' } };
 const PLACE_RULES = { placements: { error: 'Choose at least one.', group: true } };
 
 const PLACES: [PlacementKind, string, string, string][] = [
-  ['manychat', 'i-chat', 'ManyChat', 'Links that ManyChat sends in your DMs.'],
+  [
+    'manychat',
+    'i-chat',
+    'ManyChat',
+    'Links that ManyChat sends in your DMs, plus a link for your ManyChat growth tools.',
+  ],
   ['facebook-bio-button', 'i-tap', 'Facebook bio button', 'The button on your Facebook profile or page.'],
   ['link-in-bio', 'i-bio', 'Link-in-bio', 'The link page in your bio.'],
 ];

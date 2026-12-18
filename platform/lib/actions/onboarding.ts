@@ -2,6 +2,7 @@
 /* AIC Creator Platform: brand and creator onboarding, and the creator's own profile.
    The first step of each onboarding takes the invite token (hidden field `t`), creates the account and signs the
    person in; the later steps act on that session. Each step tells Discord (onboarding steps channel). */
+import { CHOSEN_PLACEMENTS } from '@/lib/placements';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -105,7 +106,7 @@ export async function saveCreatorAccounts(f: Fields): Promise<Answer> {
 /** Onboarding "Where will you share your links?": the creator's placements. Their campaign links follow. */
 export async function saveCreatorPayout(f: Fields): Promise<Answer> {
   const schema = z.object({
-    placements: list(z.enum(PLACEMENTS)).pipe(z.array(z.enum(PLACEMENTS)).min(1, 'Choose at least one.')),
+    placements: list(z.enum(CHOSEN_PLACEMENTS)).pipe(z.array(z.enum(CHOSEN_PLACEMENTS)).min(1, 'Choose at least one.')),
   });
   return runAction('saveCreatorPayout', schema, f, async (input) => {
     const { v, creatorId } = await myCreator();
@@ -172,7 +173,8 @@ export async function saveProfile(f: Fields): Promise<Answer> {
       )
       .optional(),
     payout_email: email('Enter the email your payouts go to.').optional(),
-    placements: list(z.enum(PLACEMENTS)).optional(),
+    payout_method: z.enum(['paypal', 'wise', 'bank'], 'Choose how you’re paid.').optional(),
+    placements: list(z.enum(CHOSEN_PLACEMENTS)).optional(),
   });
   // placements changed on the profile go through the same save as onboarding (links for new placements follow)
   const placed = f.placements === undefined ? null : await saveCreatorPayout({ placements: f.placements });
@@ -185,6 +187,7 @@ export async function saveProfile(f: Fields): Promise<Answer> {
         ...(input.name ? { name: input.name } : {}),
         ...(input.handle !== undefined ? { handle: input.handle || null } : {}),
         ...(input.payout_email ? { payoutEmail: input.payout_email } : {}),
+        ...(input.payout_method ? { payoutMethod: input.payout_method } : {}),
         updatedAt: new Date(),
       };
       await tx.update(creators).set(patch).where(eq(creators.id, creatorId));
@@ -192,11 +195,17 @@ export async function saveProfile(f: Fields): Promise<Answer> {
         action: 'creator.profile.update',
         entityType: 'creator',
         entityId: creatorId,
-        before: { name: before.name, handle: before.handle, payoutEmail: before.payoutEmail },
+        before: {
+          name: before.name,
+          handle: before.handle,
+          payoutEmail: before.payoutEmail,
+          payoutMethod: before.payoutMethod,
+        },
         after: {
           name: patch.name ?? before.name,
           handle: patch.handle ?? before.handle,
           payoutEmail: patch.payoutEmail ?? before.payoutEmail,
+          payoutMethod: patch.payoutMethod ?? before.payoutMethod,
         },
       });
     });
@@ -204,14 +213,22 @@ export async function saveProfile(f: Fields): Promise<Answer> {
 }
 
 /** the links of the creator's active campaigns, for the last onboarding step */
-export async function myOnboardingLinks(
-  _f: Fields,
-): Promise<
-  | { ok: true; links: { placement: (typeof PLACEMENTS)[number]; url: string; campaign: string }[] }
+export async function myOnboardingLinks(_f: Fields): Promise<
+  | {
+      ok: true;
+      links: { placement: (typeof PLACEMENTS)[number]; url: string; campaign: string }[];
+      /** on at least one campaign: links still to come are being made, not waiting for a campaign */
+      joined: boolean;
+    }
   | { ok: false; error: string }
 > {
   return runAction('myOnboardingLinks', z.object({}), {}, async () => {
     const { creatorId } = await myCreator();
+    const [on] = await db()
+      .select({ c: campaignCreators.campaignId })
+      .from(campaignCreators)
+      .where(and(eq(campaignCreators.creatorId, creatorId), eq(campaignCreators.status, 'active')))
+      .limit(1);
     const rows = await db()
       .select({ placement: trackingLinks.placement, url: trackingLinks.url, campaign: campaigns.name })
       .from(trackingLinks)
@@ -230,6 +247,6 @@ export async function myOnboardingLinks(
           isNull(trackingLinks.endedAt),
         ),
       );
-    return { links: rows };
+    return { links: rows, joined: !!on };
   });
 }

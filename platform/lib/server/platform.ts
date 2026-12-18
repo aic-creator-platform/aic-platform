@@ -7,6 +7,8 @@ import { db } from './db';
 import { deliverDiscord } from './discord';
 import { discordWebhookUrl, getSetting, getSettingSecret, saveSetting, type SettingValue } from './settings';
 import { ActionError, type Viewer } from './viewer';
+import { isNull } from 'drizzle-orm';
+import { brands } from '@/db/schema';
 
 export async function saveWhiteLabel(actor: Viewer, v: SettingValue<'white-label'>): Promise<void> {
   const before = await getSetting('white-label');
@@ -109,5 +111,28 @@ export async function saveSyncAlerts(actor: Viewer, recipients: string[], enable
       before,
       after: value,
     });
+  });
+}
+
+/** The money rules: which sales commission is paid on (the linked product, or every product of the brand: the
+    "total" with brand halo), how many days after a month is final its statements lock, and the timezone days are
+    counted in. Saving works out every live brand's open statements again (locked and paid ones never change). */
+export async function saveMoneySettings(actor: Viewer, v: SettingValue<'money'>): Promise<void> {
+  if (actor.role !== 'admin') throw new ActionError('Only the AIC team can change the money settings.', 'forbidden');
+  const before = await getSetting('money');
+  const { queueStatementRecompute } = await import('./money/jobs');
+  await db().transaction(async (tx) => {
+    await saveSetting(tx, 'money', v, { userId: actor.userId });
+    await audit(tx, actor, {
+      action: 'setting.update',
+      entityType: 'platform_setting',
+      entityId: 'money',
+      before,
+      after: v,
+    });
+    if (before.base === v.base && before.timezone === v.timezone && before.lockAfterDays === v.lockAfterDays) return;
+    const live = await tx.select({ id: brands.id }).from(brands).where(isNull(brands.archivedAt));
+    const from = new Date(Date.now() - 62 * 86_400_000).toISOString().slice(0, 10);
+    for (const b of live) await queueStatementRecompute({ brandId: b.id, from, tx, cause: 'settings' });
   });
 }

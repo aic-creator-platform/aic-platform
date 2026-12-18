@@ -2,6 +2,7 @@
 /* AIC Creator Platform: the public forms: request access, apply as a creator, accept a campaign invite.
    Anyone can send these, so each one is rate-limited per visitor and per email, and each answers the same way
    whether or not the email is already known (no account discovery through the forms). */
+import { CHOSEN_PLACEMENTS } from '@/lib/placements';
 import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { accessRequests, applications, PLACEMENTS, users } from '@/db/schema';
@@ -23,6 +24,7 @@ const PLACEMENT_LABEL: Record<(typeof PLACEMENTS)[number], string> = {
   manychat: 'ManyChat',
   'link-in-bio': 'Link-in-bio',
   'facebook-bio-button': 'Facebook bio button',
+  'manychat-growth': 'ManyChat growth',
 };
 
 /** every active admin gets the bell notification */
@@ -102,7 +104,7 @@ const applySchema = z.object({
           'Use the handle as it appears on your profile, letters, numbers, dots and underscores.',
         ),
     ),
-  placements: list(z.enum(PLACEMENTS)).pipe(z.array(z.enum(PLACEMENTS)).min(1, 'Choose at least one.')),
+  placements: list(z.enum(CHOSEN_PLACEMENTS)).pipe(z.array(z.enum(CHOSEN_PLACEMENTS)).min(1, 'Choose at least one.')),
 });
 
 export async function applyAsCreator(f: Fields): Promise<Answer> {
@@ -159,6 +161,19 @@ export async function acceptInvite(f: Fields): Promise<Answer> {
     const { campaignId, creatorId } = await acceptCampaignInvite(await requireActor('creator'), t);
     // queued in live mode (never waits on Amazon here), made at once in mock mode
     await db().transaction((tx) => ensureLinks(tx, campaignId, creatorId));
+  });
+}
+
+/* ---- Accept or decline an open invite from inside the app (the creator's campaign page) ---- */
+export async function answerInvite(f: Fields): Promise<Answer> {
+  const schema = z.object({
+    campaign: z.uuid('This invite is no longer open.'),
+    answer: z.enum(['accept', 'decline']),
+  });
+  return runAction('answerInvite', schema, f, async ({ campaign, answer }) => {
+    const { answerCampaignInvite } = await import('@/lib/server/campaign-invites');
+    const { campaignId, creatorId } = await answerCampaignInvite(await requireActor('creator'), campaign, answer);
+    if (answer === 'accept') await db().transaction((tx) => ensureLinks(tx, campaignId, creatorId));
   });
 }
 

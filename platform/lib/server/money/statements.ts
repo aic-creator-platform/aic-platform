@@ -54,7 +54,12 @@ export interface Scope {
 
 export const pairKey = (p: Pair): string => activeKey(p.creatorId, p.brandId);
 
-const PLACEMENT_ORDER: Record<Placement, number> = { manychat: 0, 'link-in-bio': 1, 'facebook-bio-button': 2 };
+const PLACEMENT_ORDER: Record<Placement, number> = {
+  manychat: 0,
+  'manychat-growth': 1,
+  'link-in-bio': 2,
+  'facebook-bio-button': 3,
+};
 const CHUNK = 1_000;
 
 const unique = (xs: string[]) => [...new Set(xs)];

@@ -1,6 +1,7 @@
 /* AIC Creator Platform: money maths. Amounts are integer cents and rates integer basis points (12.5% = 1250); nothing
    here touches floating point. Products go through BigInt, so a large base times a rate can't lose a cent. */
 import 'server-only';
+import { MAX_RATE_BPS } from '@/db/schema';
 
 /** a database value (bigint and numeric arrive as text) as a whole number of cents, refusing anything else */
 export function toCents(v: unknown): number {
@@ -22,8 +23,8 @@ export function addCents(a: number, b: number): number {
     Amazon, but possible after a correction) round half away from zero, so -x always earns exactly -(x's commission). */
 export function commissionCents(baseCents: number, rateBps: number): number {
   if (!Number.isSafeInteger(baseCents)) throw new RangeError('base must be whole cents');
-  if (!Number.isInteger(rateBps) || rateBps < 0 || rateBps > 10_000)
-    throw new RangeError('rate must be 0 to 10000 bps');
+  if (!Number.isInteger(rateBps) || rateBps < 0 || rateBps > MAX_RATE_BPS)
+    throw new RangeError('rate must be 0 to ' + MAX_RATE_BPS + ' bps');
   const b = BigInt(baseCents);
   const magnitude = ((b < 0n ? -b : b) * BigInt(rateBps) + 5_000n) / 10_000n;
   const out = Number(b < 0n ? -magnitude : magnitude);

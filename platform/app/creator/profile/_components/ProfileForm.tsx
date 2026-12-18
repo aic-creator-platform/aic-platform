@@ -21,7 +21,7 @@ export function ProfileForm({
   placeTiles,
   connections,
 }: {
-  me: { name: string; email: string; payoutEmail?: string };
+  me: { name: string; email: string; payoutEmail?: string; payoutMethod?: 'paypal' | 'wise' | 'bank' };
   placeTiles: ReactNode;
   connections: SocialConnection[];
 }) {
@@ -109,6 +109,32 @@ export function ProfileForm({
         <h2 className="o-settings__title" id="pf-pay">
           Payout details
         </h2>
+        <fieldset className="a-field o-profile__fields">
+          <legend className="a-field__label">How you&apos;re paid</legend>
+          <div className="m-choices -row">
+            {(
+              [
+                ['paypal', 'PayPal'],
+                ['wise', 'Wise'],
+                ['bank', 'Bank transfer'],
+              ] as const
+            ).map(([v, label]) => (
+              <label className="m-choice" key={v}>
+                <input
+                  type="radio"
+                  name="payout_method"
+                  value={v}
+                  defaultChecked={(me.payoutMethod ?? 'paypal') === v}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          <p className="a-field__help">
+            For a bank transfer, the AIC team contacts you at your payout email for the account details: they&apos;re
+            never kept in the app.
+          </p>
+        </fieldset>
         <div className="a-field o-profile__fields">
           <label className="a-field__label" htmlFor="pf-pay-email">
             Payout email

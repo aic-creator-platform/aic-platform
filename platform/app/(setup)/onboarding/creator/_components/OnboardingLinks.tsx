@@ -12,11 +12,16 @@ type Link = { placement: PlacementKind; url: string; campaign: string };
 export function OnboardingLinks() {
   const steps = useSteps();
   const [links, setLinks] = useState<Link[] | null>(null);
+  const [joined, setJoined] = useState(false);
   const open = steps.current === 'links';
   useEffect(() => {
     if (!open) return;
     let live = true;
-    void myOnboardingLinks({}).then((a) => live && setLinks(a.ok ? a.links : []));
+    void myOnboardingLinks({}).then((a) => {
+      if (!live) return;
+      setLinks(a.ok ? a.links : []);
+      setJoined(a.ok && a.joined);
+    });
     return () => {
       live = false;
     };
@@ -25,7 +30,9 @@ export function OnboardingLinks() {
   if (!links.length)
     return (
       <p className="o-auth__lead">
-        Your links appear on your Links page as soon as you join a campaign and its brand is connected to Amazon.
+        {joined
+          ? 'Your links are being made with Amazon now. They’ll be on your Links page in a minute or two.'
+          : 'Your links appear on your Links page as soon as you join a campaign and its brand is connected to Amazon.'}
       </p>
     );
   return (

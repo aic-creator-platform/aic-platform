@@ -175,6 +175,7 @@ export async function saveAmazonPublishers(f: Fields): Promise<Answer> {
     publisher_manychat: publisherField,
     publisher_link_in_bio: publisherField,
     publisher_facebook_bio_button: publisherField,
+    publisher_manychat_growth: publisherField,
   });
   return runAction('saveAmazonPublishers', schema, f, async (input) => {
     const v = await requireActor('admin');
@@ -182,6 +183,7 @@ export async function saveAmazonPublishers(f: Fields): Promise<Answer> {
       manychat: input.publisher_manychat,
       'link-in-bio': input.publisher_link_in_bio,
       'facebook-bio-button': input.publisher_facebook_bio_button,
+      'manychat-growth': input.publisher_manychat_growth,
     };
     const known = await listPublishers().catch(() => []);
     if (known.length) {

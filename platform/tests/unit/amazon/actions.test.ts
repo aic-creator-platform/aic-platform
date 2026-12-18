@@ -154,7 +154,10 @@ describe.skipIf(!hasDb)('amazon actions', () => {
       ok: true,
     });
     const [row] = await db.select().from(s.platformSettings).where(eq(s.platformSettings.key, 'amazon'));
-    expect(row.value).toEqual({ publishers: { manychat: '9101', 'link-in-bio': '9102', 'facebook-bio-button': '' } });
+    // the growth link left empty: it uses ManyChat's publisher
+    expect(row.value).toEqual({
+      publishers: { manychat: '9101', 'link-in-bio': '9102', 'facebook-bio-button': '', 'manychat-growth': '' },
+    });
     const audits = await db.select().from(s.auditLog).where(eq(s.auditLog.entityId, 'amazon'));
     expect(audits.at(-1)?.after).toEqual({ publishers: (row.value as { publishers: unknown }).publishers });
     await db.delete(s.platformSettings).where(eq(s.platformSettings.key, 'amazon'));

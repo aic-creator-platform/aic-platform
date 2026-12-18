@@ -73,6 +73,20 @@ async function sendReport(kind: 'weekly' | 'monthly', payload: Record<string, un
   });
 }
 
+/** "Send a test" on Reports: the brand's latest weekly or monthly report, built now, emailed to one person (the
+    one asking), with "Test:" before the subject. No audit row and no history entry: only real sends are recorded. */
+export async function sendTestReport(kind: 'weekly' | 'monthly', brandId: string, to: string): Promise<void> {
+  const brand = await brandRow(brandId);
+  if (!brand) throw new Error('no such brand');
+  const clock = await reportClock();
+  const links = { appUrl: env().APP_URL };
+  const email =
+    kind === 'weekly'
+      ? weeklyReportEmail(to, await weeklyReportData(brand.id, clock), links)
+      : monthlyReportEmail(to, await monthlyReportData(brand.id, clock), links);
+  await db().transaction((tx) => queueEmail(tx, { ...email, subject: 'Test: ' + email.subject }));
+}
+
 /** slice 8's job kinds, registered in lib/server/job-handlers.ts: the report emails and the subscription hook's
     deliveries (lib/server/webhooks.ts) */
 export const REPORT_JOBS: Record<string, JobHandler> = {

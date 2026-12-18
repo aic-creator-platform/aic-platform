@@ -21,6 +21,7 @@ export interface RuleInput {
   manychat: number;
   linkInBio: number;
   fbBio: number;
+  growth: number;
   retainerCents: number;
   effectiveFrom: string;
 }
@@ -91,6 +92,7 @@ export async function saveRule(actor: Viewer, v: RuleInput): Promise<{ subject: 
       rateManychatBps: v.manychat,
       rateLinkInBioBps: v.linkInBio,
       rateFbBioBps: v.fbBio,
+      rateManychatGrowthBps: v.growth,
       retainerCents: v.retainerCents,
       createdBy: actor.userId,
     };
@@ -108,6 +110,7 @@ export async function saveRule(actor: Viewer, v: RuleInput): Promise<{ subject: 
           rateManychatBps: v.manychat,
           rateLinkInBioBps: v.linkInBio,
           rateFbBioBps: v.fbBio,
+          rateManychatGrowthBps: v.growth,
           retainerCents: v.retainerCents,
           createdBy: actor.userId,
           createdAt: new Date(),
@@ -122,6 +125,7 @@ export async function saveRule(actor: Viewer, v: RuleInput): Promise<{ subject: 
     cmp('ManyChat', before?.rateManychatBps, v.manychat, pct);
     cmp('Link-in-bio', before?.rateLinkInBioBps, v.linkInBio, pct);
     cmp('Facebook bio button', before?.rateFbBioBps, v.fbBio, pct);
+    cmp('ManyChat growth', before?.rateManychatGrowthBps, v.growth, pct);
     if (v.target === 'creator') cmp('Monthly retainer', before?.retainerCents, v.retainerCents, usd);
 
     await audit(tx, actor, {
@@ -134,6 +138,7 @@ export async function saveRule(actor: Viewer, v: RuleInput): Promise<{ subject: 
             manychat: before.rateManychatBps,
             linkInBio: before.rateLinkInBioBps,
             fbBio: before.rateFbBioBps,
+            growth: before.rateManychatGrowthBps,
             retainerCents: before.retainerCents,
           }
         : null,

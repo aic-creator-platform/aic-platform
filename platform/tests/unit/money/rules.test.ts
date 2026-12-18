@@ -10,10 +10,11 @@ const B2 = 'brand-b';
 const C = 'creator-1';
 const C2 = 'creator-2';
 const C3 = 'creator-3';
-const rates = (manychat: number, lib: number, fb: number) => ({
+const rates = (manychat: number, lib: number, fb: number, growth = manychat) => ({
   manychat,
   'link-in-bio': lib,
   'facebook-bio-button': fb,
+  'manychat-growth': growth,
 });
 let n = 0;
 const rule = (p: Partial<Rule> & Pick<Rule, 'effectiveFrom'>): Rule => ({

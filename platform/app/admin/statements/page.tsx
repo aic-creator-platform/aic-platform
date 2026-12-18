@@ -113,6 +113,7 @@ export default async function Page() {
                             settlerow="Status"
                             empty="No statements this month yet."
                             links={linksFor(data)}
+                            pageSize={25}
                             cols={
                               m.settling
                                 ? 'Creator:person|Brand:text|Commission:settle|Retainer:money|Adjustments:money|Total:settle|Status:pill'

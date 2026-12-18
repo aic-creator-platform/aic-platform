@@ -4,6 +4,7 @@
    rates fill the commission fields; changing the campaign refills them. Picks are sent by creator id. With no open
    campaign there is nothing to invite to, so the dialog says so and points to Create campaign instead. */
 import { useState, type ReactNode } from 'react';
+import { useTableBox } from '@/components/table/TableBox';
 import { Img } from '@/components/media/Img';
 import { CheckedForm, FieldError, FormConfirm } from '@/components/ui/Form';
 import { Icon } from '@/components/ui/Icon';
@@ -13,6 +14,7 @@ import { inviteCreators } from '@/lib/actions/forms';
 import type { InviteDraft, InviteLink } from '@/lib/types';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { ROUTES } from '@/lib/routes';
+import { MAX_RATE_PCT } from '@/lib/placements';
 
 const initials = (name: string) =>
   name
@@ -20,9 +22,14 @@ const initials = (name: string) =>
     .map((w) => w[0])
     .join('');
 
-/* the server refuses a rate over 100% too; this says so before sending */
-const RATE = { error: 'Use a number from 0 to 100.', max: 100 };
-const RULES = { rate_manychat: RATE, rate_facebook_bio_button: RATE, rate_link_in_bio: RATE };
+/* the server refuses a rate over 150% too; this says so before sending */
+const RATE = { error: 'Use a number from 0 to ' + MAX_RATE_PCT + '.', max: MAX_RATE_PCT };
+const RULES = {
+  rate_manychat: RATE,
+  rate_manychat_growth: RATE,
+  rate_facebook_bio_button: RATE,
+  rate_link_in_bio: RATE,
+};
 
 export function InviteCreatorsForm({
   draft: d,
@@ -44,6 +51,18 @@ export function InviteCreatorsForm({
     () => new Set(d.candidates.filter((c) => c.picked).map((c) => c.id ?? c.handle)),
   );
   const [q, setQ] = useState('');
+  /* opened from a table with creators ticked (admin creators): they come pre-picked */
+  const box = useTableBox();
+  const ticked = box ? [...box.selected].join('|') : '';
+  const [tickedSeen, setTickedSeen] = useState('');
+  if (ticked !== tickedSeen) {
+    setTickedSeen(ticked);
+    const want = new Set(ticked.split('|').map((h) => h.replace(/^@/, '').toLowerCase()));
+    const ids = d.candidates
+      .filter((c) => want.has(c.handle.replace(/^@/, '').toLowerCase()))
+      .map((c) => c.id ?? c.handle);
+    if (ids.length) setPicked(new Set(ids));
+  }
   const n = picked.size;
   const v = q.trim().toLowerCase();
   if (!d.campaignId) {
@@ -153,6 +172,7 @@ export function InviteCreatorsForm({
             {(
               [
                 ['ic-mc', 'rate_manychat', 'ManyChat', rates.manychat],
+                ['ic-mcg', 'rate_manychat_growth', 'ManyChat growth', rates['manychat-growth']],
                 ['ic-fb', 'rate_facebook_bio_button', 'Facebook bio button', rates['facebook-bio-button']],
                 ['ic-lib', 'rate_link_in_bio', 'Link-in-bio', rates['link-in-bio']],
               ] as const

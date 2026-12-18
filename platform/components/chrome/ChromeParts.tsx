@@ -4,8 +4,22 @@ import type { SuggestGroup } from '@/lib/types';
 
 const MARK_SRCSET = '/brand/aic-mark-64.webp 1x, /brand/aic-mark-128.webp 2x, /brand/aic-mark-256.webp 3x';
 
-/** the AIC mark and name; `full` adds "Creator Platform" as visible text, otherwise it is read but not shown */
-export function Wordmark({ href, className, full = true }: { href: string; className?: string; full?: boolean }) {
+/** the AIC mark and name; `full` adds "Creator Platform" as visible text, otherwise it is read but not shown.
+    `name` and `product`: the white-label short and full names (the signed-in app's top bar) */
+export function Wordmark({
+  href,
+  className,
+  full = true,
+  name = 'AIC',
+  product = 'AIC Creator Platform',
+}: {
+  href: string;
+  className?: string;
+  full?: boolean;
+  name?: string;
+  product?: string;
+}) {
+  const rest = product.startsWith(name) ? product.slice(name.length).trim() : product;
   return (
     <a className={'a-wordmark' + (className ? ' ' + className : '')} href={href}>
       {/* eslint-disable-next-line @next/next/no-img-element -- a fixed-size mark or avatar with its own srcset; images are unoptimized (next.config.ts) */}
@@ -18,12 +32,12 @@ export function Wordmark({ href, className, full = true }: { href: string; class
         alt=""
         decoding="async"
       />
-      <span className="a-wordmark__name">AIC</span>
+      <span className="a-wordmark__name">{name}</span>
       {full ? (
-        <span className="a-wordmark__sub">Creator Platform</span>
-      ) : (
-        <span className="sr-only"> Creator Platform</span>
-      )}
+        <span className="a-wordmark__sub">{rest}</span>
+      ) : rest ? (
+        <span className="sr-only">{' ' + rest}</span>
+      ) : null}
     </a>
   );
 }

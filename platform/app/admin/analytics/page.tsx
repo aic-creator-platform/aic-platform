@@ -9,7 +9,10 @@ import { RangeKpis } from './_components/RangeKpis';
 import { TrendPeriods } from './_components/TrendPeriods';
 import { getTrends, listCohorts } from '@/lib/data';
 import { requireArea } from '@/lib/server/viewer';
-import { Dropdown } from '@/components/ui/Dropdown';
+import { db } from '@/lib/server/db';
+import { brands as brandsTable } from '@/db/schema';
+import { asc, isNull } from 'drizzle-orm';
+import { BrandFilter } from './_components/BrandFilter';
 
 export const metadata: Metadata = {
   title: 'Analytics: AIC Creator Platform',
@@ -52,9 +55,21 @@ function Trends({ data, per, label, lead }: { data: TableData; per?: string; lab
   );
 }
 
-export default async function Page() {
+export default async function Page({ searchParams }: { searchParams: Promise<{ brand?: string | string[] }> }) {
   await requireArea('admin');
-  const [weekly, monthly, cohorts] = await Promise.all([getTrends('weekly'), getTrends('monthly'), listCohorts()]);
+  const all = await db()
+    .select({ id: brandsTable.id, slug: brandsTable.slug, name: brandsTable.name })
+    .from(brandsTable)
+    .where(isNull(brandsTable.archivedAt))
+    .orderBy(asc(brandsTable.name));
+  const asked = (await searchParams).brand;
+  const brand = all.find((b) => b.slug === (Array.isArray(asked) ? asked[0] : asked)) ?? null;
+  const [weekly, monthly, cohorts] = await Promise.all([
+    getTrends('weekly', brand?.id ?? null),
+    getTrends('monthly', brand?.id ?? null),
+    listCohorts(),
+  ]);
+  const who = brand ? brand.name : 'all brands';
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>
       <DateRangeProvider>
@@ -79,11 +94,9 @@ export default async function Page() {
                 </p>
                 <RangeKpis weekly={weekly} monthly={monthly} />
                 <TrendPeriods
-                  brandSelect={
-                    <Dropdown className="-pill" label="Brand" options={[{ value: 'all', label: 'All brands' }]} />
-                  }
-                  weekly={<Trends data={weekly} label="Weekly trends, all brands" lead="Week" />}
-                  monthly={<Trends data={monthly} per="month" label="Monthly trends, all brands" lead="Month" />}
+                  brandSelect={<BrandFilter brands={all} value={brand?.slug ?? 'all'} />}
+                  weekly={<Trends data={weekly} label={'Weekly trends, ' + who} lead="Week" />}
+                  monthly={<Trends data={monthly} per="month" label={'Monthly trends, ' + who} lead="Month" />}
                 />
               </TabPanel>
               <TabPanel className="m-tabPanel" id="p-co" tab="cohorts">

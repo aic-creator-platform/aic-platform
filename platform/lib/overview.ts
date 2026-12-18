@@ -5,11 +5,13 @@
    a projection of where each settling day will end up. Placements and creators have no daily split in the
    stand-in data, so a shorter range scales their 30-day figures by the range's share of each total. */
 import { sum, withEstimate } from '@/lib/format';
-import type { BrandOverviewData, OverviewCreator, OverviewPlacement } from '@/lib/types';
+import type { BrandOverviewData, OverviewCreator, OverviewPlacement, PlaceKey } from '@/lib/types';
 
 export type Metric = keyof BrandOverviewData['series'];
 export type View = 'final' | 'settling' | 'projected';
-export type Place = 'all' | 'mc' | 'lib' | 'fb';
+export type Place = 'all' | PlaceKey;
+/** every placement key, in the order screens list them */
+export const PLACE_KEYS: PlaceKey[] = ['mc', 'mcg', 'lib', 'fb'];
 
 /** final (the days whose 14-day window has closed) and settling totals for a metric, last 30 days */
 export function totals(d: BrandOverviewData, m: Metric): { fin: number; set: number } {
@@ -89,8 +91,8 @@ export function overviewFor(d: BrandOverviewData, days: number) {
     return share.fin ? placeValue(pl, view) : pl.rep * share.rep;
   }
 
-  const keysFor = (place: Place): ('mc' | 'lib' | 'fb')[] => (place === 'all' ? ['mc', 'lib', 'fb'] : [place]);
-  const part = (c: OverviewCreator, k: 'mc' | 'lib' | 'fb', view: View) =>
+  const keysFor = (place: Place): PlaceKey[] => (place === 'all' ? PLACE_KEYS : [place]);
+  const part = (c: OverviewCreator, k: PlaceKey, view: View) =>
     c.fin[k] * share.fin +
     (view === 'settling' ? c.rep[k] * share.rep : view === 'projected' ? c.proj[k] * share.proj : 0);
   const creator = {

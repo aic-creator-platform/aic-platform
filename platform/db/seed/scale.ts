@@ -70,7 +70,12 @@ const LAST = [
   'Costa',
   'Ward',
 ];
-const CREATIVE: Record<Placement, string> = { manychat: 'mc', 'link-in-bio': 'lib', 'facebook-bio-button': 'fbb' };
+const CREATIVE: Record<Placement, string> = {
+  manychat: 'mc',
+  'link-in-bio': 'lib',
+  'facebook-bio-button': 'fbb',
+  'manychat-growth': 'mcg',
+};
 
 async function main() {
   const { db, client } = createDb(URL_, { max: 2 });

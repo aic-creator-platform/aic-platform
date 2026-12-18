@@ -1,3 +1,4 @@
+import { setUserActive } from '@/lib/actions/forms';
 import type { Metadata } from 'next';
 import { DialogInviteUser } from '@/components/partials/DialogInviteUser';
 import { QuietTable } from '@/components/table/QuietTable';
@@ -66,6 +67,24 @@ export default async function Page() {
                 copyInviteKind="invite"
                 cols="Name:person|Email:meta|Role:text|Brand:text|Last active:meta|Status:pill"
                 pageSize={20}
+                rowActions={[
+                  {
+                    label: 'Deactivate',
+                    when: { col: 'Status', values: ['Active'] },
+                    action: setUserActive,
+                    fields: { user: 'Id', active: '=false' },
+                    confirm: 'They’re signed out and can’t sign in.',
+                    done: 'Deactivated.',
+                    danger: true,
+                  },
+                  {
+                    label: 'Reactivate',
+                    when: { col: 'Status', values: ['Deactivated'] },
+                    action: setUserActive,
+                    fields: { user: 'Id', active: '=true' },
+                    done: 'Reactivated. They can sign in again.',
+                  },
+                ]}
               />
             </div>
           </TableBox>

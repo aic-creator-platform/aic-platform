@@ -4,7 +4,7 @@
      to /invite?t=<token>. A creator without an account creates one from the same link.
    - Accepting (signed in as that creator) makes them active on the campaign; their tracking links follow. */
 import 'server-only';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Tx } from '@/db/client';
 import { brands, campaignCreators, campaigns, commissionRules, creators, invites } from '@/db/schema';
 import { audit } from './audit';
@@ -17,7 +17,7 @@ import { ActionError, type Viewer } from './viewer';
 
 export interface InviteTerms {
   /** basis points per placement */
-  rates: { manychat: number; linkInBio: number; fbBio: number };
+  rates: { manychat: number; linkInBio: number; fbBio: number; growth: number };
   retainerCents: number;
   message: string | null;
 }
@@ -37,6 +37,7 @@ async function recordOffer(
     rateManychatBps: t.rates.manychat,
     rateLinkInBioBps: t.rates.linkInBio,
     rateFbBioBps: t.rates.fbBio,
+    rateManychatGrowthBps: t.rates.growth,
     retainerCents: t.retainerCents,
   };
   await tx
@@ -201,6 +202,70 @@ export async function acceptCampaignInvite(
       event: 'step',
       title: 'Onboarding: joined a campaign',
       lines: [`**${info.creator}** accepted the invite to ${info.campaign} (${info.brand}).`],
+      url: env().APP_URL + '/admin/creators/' + info.slug,
+    });
+  });
+  return { campaignId, creatorId };
+}
+
+/** A signed-in creator answers an invite from inside the app (their campaign page), not the email link: accept
+    joins the campaign (their links follow), decline leaves it. The invite email's link stops working either way. */
+export async function answerCampaignInvite(
+  viewer: Viewer,
+  campaignId: string,
+  answer: 'accept' | 'decline',
+): Promise<{ campaignId: string; creatorId: string }> {
+  if (viewer.role !== 'creator' || !viewer.creatorId)
+    throw new ActionError("You don't have access to that.", 'forbidden');
+  const creatorId = viewer.creatorId;
+  await db().transaction(async (tx) => {
+    const done = await tx
+      .update(campaignCreators)
+      .set(answer === 'accept' ? { status: 'active', joinedAt: new Date() } : { status: 'declined' })
+      .where(
+        and(
+          eq(campaignCreators.campaignId, campaignId),
+          eq(campaignCreators.creatorId, creatorId),
+          eq(campaignCreators.status, 'invited'),
+        ),
+      )
+      .returning({ c: campaignCreators.creatorId });
+    if (!done.length) throw new ActionError('This invite is no longer open.', 'not-found');
+    // the emailed link is used up too, so it can't be accepted a second time
+    await tx
+      .update(invites)
+      .set({ acceptedAt: new Date() })
+      .where(
+        and(
+          eq(invites.campaignId, campaignId),
+          eq(invites.creatorId, creatorId),
+          isNull(invites.acceptedAt),
+          isNull(invites.revokedAt),
+        ),
+      );
+    const [info] = (await tx.execute(sql`
+      select c.name as campaign, b.name as brand, b.id as brand_id, cr.name as creator, cr.slug
+      from campaigns c join brands b on b.id = c.brand_id, creators cr
+      where c.id = ${campaignId} and cr.id = ${creatorId}`)) as unknown as {
+      campaign: string;
+      brand: string;
+      brand_id: string;
+      creator: string;
+      slug: string;
+    }[];
+    await audit(tx, viewer, {
+      action: answer === 'accept' ? 'campaign.join' : 'campaign.decline',
+      entityType: 'campaign',
+      entityId: campaignId,
+      brandId: info.brand_id,
+      after: { creatorId },
+    });
+    await queueDiscord(tx, {
+      event: 'step',
+      title: answer === 'accept' ? 'Onboarding: joined a campaign' : 'Invite declined',
+      lines: [
+        `**${info.creator}** ${answer === 'accept' ? 'accepted' : 'declined'} the invite to ${info.campaign} (${info.brand}).`,
+      ],
       url: env().APP_URL + '/admin/creators/' + info.slug,
     });
   });

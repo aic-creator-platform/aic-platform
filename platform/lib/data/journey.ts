@@ -108,6 +108,7 @@ function briefOf(e: BriefSource, rates: Record<PlacementKind, number>, retainerC
   const photo = productPhoto(e.productImageKey, e.campaignId);
   const b: CampaignBrief = {
     id: e.key,
+    campaignId: e.campaignId,
     name: e.name,
     brand: e.brand,
     startsOn: shortDate(e.startsOn),
@@ -123,9 +124,12 @@ function briefOf(e: BriefSource, rates: Record<PlacementKind, number>, retainerC
   };
   const kb = Math.max(1, Math.ceil(new TextEncoder().encode(campaignBriefText(b)).length / 1024));
   b.assets = [
+    // the product photo only when the campaign has one of its own
     ...(PHOTO_SIZE[photo]
       ? [{ name: 'Product photo', kind: 'JPG', size: PHOTO_SIZE[photo], href: '/images/' + photo }]
-      : []),
+      : /^https:\/\//.test(photo)
+        ? [{ name: 'Product photo', kind: 'Image', size: 'Link', href: photo }]
+        : []),
     { name: 'Brief and rules', kind: 'TXT', size: kb + ' KB', href: creatorCampaignRoute(e.key) + '/brief' },
   ];
   return b;
@@ -401,7 +405,7 @@ export async function listInviteLinks(_campaignId: string): Promise<InviteLink[]
       cap: 25,
       expiresOn: 'Dec 20',
       template: 'Standard: 12%, 10%, 8%',
-      rates: { manychat: 12, 'link-in-bio': 10, 'facebook-bio-button': 8 },
+      rates: { manychat: 12, 'link-in-bio': 10, 'facebook-bio-button': 8, 'manychat-growth': 12 },
     },
     {
       id: 'wg-r5mx',
@@ -410,7 +414,7 @@ export async function listInviteLinks(_campaignId: string): Promise<InviteLink[]
       cap: 5,
       expiresOn: 'Dec 12',
       template: 'With retainer: 12%, 10%, 8%, $250 a month',
-      rates: { manychat: 12, 'link-in-bio': 10, 'facebook-bio-button': 8 },
+      rates: { manychat: 12, 'link-in-bio': 10, 'facebook-bio-button': 8, 'manychat-growth': 12 },
       retainer: 250,
     },
   ];

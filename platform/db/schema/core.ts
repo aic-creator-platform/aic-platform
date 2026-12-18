@@ -24,20 +24,29 @@ const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' 
 const created = () => ts('created_at').notNull().defaultNow();
 const updated = () => ts('updated_at').notNull().defaultNow();
 
-export const placementEnum = pgEnum('placement', ['manychat', 'link-in-bio', 'facebook-bio-button']);
+/** Where a tracking link is used. A creator chooses ManyChat, link-in-bio and the Facebook bio button
+    (CHOSEN_PLACEMENTS); 'manychat-growth', the link for ManyChat growth tools, comes with ManyChat. Each has its own
+    Amazon tag and commission rate. */
+export const placementEnum = pgEnum('placement', ['manychat', 'manychat-growth', 'link-in-bio', 'facebook-bio-button']);
 export const PLACEMENTS = placementEnum.enumValues;
 
-/** commission rates for the three placements, in basis points (0 to 10000) */
+/** the highest commission rate, in basis points (150%) */
+export const MAX_RATE_BPS = 15000;
+
+/** commission rates for the four placements, in basis points (0 to MAX_RATE_BPS) */
 export const rateColumns = () => ({
   rateManychatBps: integer('rate_manychat_bps').notNull().default(0),
   rateLinkInBioBps: integer('rate_link_in_bio_bps').notNull().default(0),
   rateFbBioBps: integer('rate_fb_bio_bps').notNull().default(0),
+  rateManychatGrowthBps: integer('rate_manychat_growth_bps').notNull().default(0),
 });
-const ratesInRange = (table: string) =>
-  check(
-    table + '_rates_range',
-    sql`rate_manychat_bps between 0 and 10000 and rate_link_in_bio_bps between 0 and 10000 and rate_fb_bio_bps between 0 and 10000`,
-  );
+/** the range check on the four rate columns (a null rate, as on a campaign following its brand, passes) */
+export const ratesInRangeSql = sql.raw(
+  ['rate_manychat_bps', 'rate_link_in_bio_bps', 'rate_fb_bio_bps', 'rate_manychat_growth_bps']
+    .map((c) => `${c} between 0 and ${MAX_RATE_BPS}`)
+    .join(' and '),
+);
+const ratesInRange = (table: string) => check(table + '_rates_range', ratesInRangeSql);
 
 /* ==== Brands ==== */
 
@@ -150,10 +159,11 @@ export const campaigns = pgTable(
     startsOn: date('starts_on').notNull(),
     endsOn: date('ends_on'),
     status: campaignStatusEnum('status').notNull().default('draft'),
-    /** the campaign's own rates, or all three null: the campaign follows the brand's commission rules */
+    /** the campaign's own rates, or all four null: the campaign follows the brand's commission rules */
     rateManychatBps: integer('rate_manychat_bps'),
     rateLinkInBioBps: integer('rate_link_in_bio_bps'),
     rateFbBioBps: integer('rate_fb_bio_bps'),
+    rateManychatGrowthBps: integer('rate_manychat_growth_bps'),
     retainerCents: integer('retainer_cents').notNull().default(0),
     /** Amazon's aa_campaignid for this campaign; Amazon requires it unique per advertiser and marketplace */
     aaCampaignId: text('aa_campaign_id').notNull(),
@@ -168,7 +178,7 @@ export const campaigns = pgTable(
     ratesInRange('campaigns'),
     check(
       'campaigns_rates_all_or_none',
-      sql`(rate_manychat_bps is null) = (rate_link_in_bio_bps is null) and (rate_link_in_bio_bps is null) = (rate_fb_bio_bps is null)`,
+      sql`(rate_manychat_bps is null) = (rate_link_in_bio_bps is null) and (rate_link_in_bio_bps is null) = (rate_fb_bio_bps is null) and (rate_fb_bio_bps is null) = (rate_manychat_growth_bps is null)`,
     ),
     check('campaigns_dates', sql`ends_on is null or ends_on >= starts_on`),
     check('campaigns_retainer', sql`retainer_cents >= 0`),
@@ -214,7 +224,7 @@ export const creators = pgTable(
   (t) => [index('creators_status_idx').on(t.status)],
 );
 
-/** the placements a creator uses (chosen at onboarding) */
+/** the placements a creator uses (chosen at onboarding: never 'manychat-growth', which comes with 'manychat') */
 export const creatorPlacements = pgTable(
   'creator_placements',
   {

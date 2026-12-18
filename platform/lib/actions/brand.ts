@@ -5,7 +5,8 @@
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { brands, reportRecipients, users } from '@/db/schema';
-import { email, optText, runAction } from '@/lib/server/action';
+import { email, isoDate, optText, runAction, uuid } from '@/lib/server/action';
+import { EXPORTS, exportRows, MAX_EXPORT_DAYS, type CsvRows } from '@/lib/server/exports';
 import { audit } from '@/lib/server/audit';
 import { db } from '@/lib/server/db';
 import { inviteEmail } from '@/lib/server/email';
@@ -13,7 +14,77 @@ import { createInvite, INVITE_DAYS } from '@/lib/server/invites';
 import { limit } from '@/lib/server/limits';
 import { queueEmail } from '@/lib/server/notify';
 import { ActionError, activeBrandId, assertBrand, clientIp, requireActor, type Viewer } from '@/lib/server/viewer';
-import type { Answer, Fields } from './types';
+import type { Fields } from './types';
+import type { Answer } from '@/lib/server/action';
+
+/** A CSV export for the dates chosen (Reports screens). A brand user exports their own brand, never statements; an
+    admin picks a brand, or every brand ("all"). Read-only. */
+export async function exportCsv(f: Fields): Promise<Answer<{ rows: CsvRows }>> {
+  return runAction(
+    'exportCsv',
+    z.object({
+      what: z.enum(EXPORTS, 'Choose what to export.'),
+      from: isoDate,
+      to: isoDate,
+      brand_id: z.union([z.literal('all'), uuid]).optional(),
+    }),
+    f,
+    async (input) => {
+      const v = await requireActor('admin', 'brand');
+      await limit('csv-export:' + v.userId, 120, 3600);
+      if (input.from > input.to) throw new ActionError('Choose a start date on or before the end date.');
+      const days = (Date.parse(input.to) - Date.parse(input.from)) / 86_400_000 + 1;
+      if (days > MAX_EXPORT_DAYS) throw new ActionError('Choose a range of up to ' + MAX_EXPORT_DAYS + ' days.');
+      let brandId: string | null;
+      if (v.role === 'admin') {
+        brandId = input.brand_id === 'all' ? null : (input.brand_id ?? null);
+        if (brandId) {
+          const [b] = await db().select({ id: brands.id }).from(brands).where(eq(brands.id, brandId)).limit(1);
+          if (!b) throw new ActionError('That brand no longer exists.', 'not-found');
+        }
+      } else {
+        if (input.what === 'statements') throw new ActionError("You don't have access to that.", 'forbidden');
+        brandId = (await ownBrand(v)).id;
+      }
+      return { rows: await exportRows({ kind: input.what, brandId, from: input.from, to: input.to }) };
+    },
+  );
+}
+
+/** "Send a test": the brand's latest weekly or monthly report, emailed to the person asking. An admin names the
+    brand (or uses the one they're viewing); a brand user gets their own brand's. */
+export async function sendTestReport(f: Fields): Promise<Answer> {
+  return runAction(
+    'sendTestReport',
+    z.object({ report: z.enum(['weekly', 'monthly']), brand_id: uuid.optional() }),
+    f,
+    async (input) => {
+      const v = await requireActor('admin', 'brand');
+      await limit('test-report:' + v.userId, 10, 3600);
+      const b = input.brand_id && v.role === 'admin' ? await brandById(input.brand_id) : await ownBrand(v);
+      const { sendTestReport: send } = await import('@/lib/server/reports/jobs');
+      await send(input.report, b.id, v.email);
+    },
+  );
+}
+
+/** Take someone off the brand's team (the brand's owner, or an admin). With no other brand, their account is
+    deactivated too. */
+export async function removeTeammate(f: Fields): Promise<Answer> {
+  return runAction('removeTeammate', z.object({ user: uuid, brand_id: uuid.optional() }), f, async (input) => {
+    const v = await requireActor('admin', 'brand');
+    const b = input.brand_id && v.role === 'admin' ? await brandById(input.brand_id) : await ownBrand(v);
+    const { removeTeammate: remove } = await import('@/lib/server/access');
+    await remove(v, b.id, input.user);
+  });
+}
+
+/** a brand by id (admins acting on any brand) */
+async function brandById(id: string): Promise<{ id: string; name: string }> {
+  const [b] = await db().select({ id: brands.id, name: brands.name }).from(brands).where(eq(brands.id, id)).limit(1);
+  if (!b) throw new ActionError('That brand no longer exists.', 'not-found');
+  return b;
+}
 
 /** the brand the viewer is working on, checked */
 async function ownBrand(v: Viewer): Promise<{ id: string; name: string }> {
@@ -66,11 +137,13 @@ export async function setReportSchedule(f: Fields): Promise<Answer> {
     z.object({
       report: z.enum(['weekly', 'monthly']),
       on: z.enum(['true', 'false']).transform((v) => v === 'true'),
+      /** admins only: the brand to change (the Reports table); otherwise the brand being viewed */
+      brand_id: uuid.optional(),
     }),
     f,
     async (input) => {
       const v = await requireActor('admin', 'brand');
-      const b = await ownBrand(v);
+      const b = input.brand_id && v.role === 'admin' ? await brandById(input.brand_id) : await ownBrand(v);
       const ip = await clientIp();
       await db().transaction(async (tx) => {
         await tx

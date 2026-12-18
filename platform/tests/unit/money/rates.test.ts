@@ -5,7 +5,12 @@ import { campaignRates, creatorCampaignRates } from '@/lib/server/rates';
 import { hasDb } from '../support/db';
 import { addCampaign, campaignRule, closeDb, creatorCampaignRule, creatorRule, makeWorld } from './fixtures';
 
-const pct = (mc: number, lib: number, fb: number) => ({ manychat: mc, 'link-in-bio': lib, 'facebook-bio-button': fb });
+const pct = (mc: number, lib: number, fb: number, growth = mc) => ({
+  manychat: mc,
+  'link-in-bio': lib,
+  'facebook-bio-button': fb,
+  'manychat-growth': growth,
+});
 
 describe.skipIf(!hasDb)('rates shown on screens', () => {
   afterAll(closeDb);

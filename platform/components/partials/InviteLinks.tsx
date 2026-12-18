@@ -2,7 +2,8 @@
 /* AIC Creator Platform: reusable invite links in the Invite creators dialog. One link lets many
    creators join on the same terms until its usage cap or expiry; the list shows "4 of 25 used", the expiry, Copy
    and Revoke. Sits inside the dialog's form, so its controls are plain buttons, never a nested form. The list is the
-   chosen campaign's links from the server; Create and Revoke are saved there (lib/server/invite-links.ts). */
+   chosen campaign's links from the server; Create and Revoke are saved there (lib/server/invite-links.ts). A link
+   pays the campaign's rates, plus an optional monthly retainer of any amount. */
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { useToast } from '@/components/providers/ToastProvider';
 import { CopyButton } from '@/components/ui/CopyButton';
@@ -48,12 +49,18 @@ export function InviteLinks({
       live = false;
     };
   }, [campaignId]);
-  const base = rates.manychat + '%, ' + rates['link-in-bio'] + '%, ' + rates['facebook-bio-button'] + '%';
-  const templates: [string, number | undefined][] = [
-    ['Standard: ' + base, undefined],
-    ['With retainer: ' + base + ', $250 a month', 250],
-  ];
-  const [tpl, setTpl] = useState(0);
+  const base =
+    'ManyChat ' +
+    rates.manychat +
+    '%, ManyChat growth ' +
+    rates['manychat-growth'] +
+    '%, link-in-bio ' +
+    rates['link-in-bio'] +
+    '%, Facebook bio button ' +
+    rates['facebook-bio-button'] +
+    '%';
+  const [retainer, setRetainer] = useState('');
+  const [retainerError, setRetainerError] = useState('');
   const origin = useSyncExternalStore(
     noop,
     () => window.location.origin,
@@ -65,15 +72,24 @@ export function InviteLinks({
       toast('Create a campaign first: an invite link joins creators to one.');
       return;
     }
+    const amount = retainer.trim().replace(/[$,\s]/g, '');
+    if (amount && !/^\d{1,7}(\.\d{1,2})?$/.test(amount)) {
+      setRetainerError('Enter an amount like 250 or 99.50, or leave it empty.');
+      document.getElementById(uid + 'ret')?.focus();
+      return;
+    }
+    setRetainerError('');
+    const perMonth = amount && Number(amount) > 0 ? amount : '';
     const a = await send(createInviteLink, {
       campaign: campaignId,
       cap: String(Math.max(1, Math.min(500, Math.round(Number(cap) || 0)))),
       expires,
-      template: templates[tpl][0],
+      template: base + (perMonth ? ', plus $' + perMonth + ' a month' : ''),
       rate_manychat: String(rates.manychat),
+      rate_manychat_growth: String(rates['manychat-growth']),
       rate_link_in_bio: String(rates['link-in-bio']),
       rate_facebook_bio_button: String(rates['facebook-bio-button']),
-      retainer: templates[tpl][1] ? String(templates[tpl][1]) : '',
+      retainer: perMonth,
     });
     if (!a.ok) {
       toast(a.error);
@@ -116,15 +132,28 @@ export function InviteLinks({
           />
         </div>
         <div className="a-field m-inviteLinks__tpl">
-          <label className="a-field__label" htmlFor={uid + 'tpl'}>
-            Commission template
+          <label className="a-field__label" htmlFor={uid + 'ret'}>
+            Monthly retainer <span className="a-field__tag">Optional</span>
           </label>
-          <Dropdown
-            id={uid + 'tpl'}
-            value={String(tpl)}
-            onChange={(v) => setTpl(Number(v))}
-            options={templates.map(([l], i) => ({ value: String(i), label: l }))}
-          />
+          <span className="a-field__prefix">
+            <span aria-hidden="true">$</span>
+            <input
+              className="a-input"
+              id={uid + 'ret'}
+              type="text"
+              inputMode="decimal"
+              value={retainer}
+              onChange={(e) => setRetainer(e.target.value)}
+              aria-invalid={retainerError ? 'true' : 'false'}
+              aria-describedby={uid + 'ret-err ' + uid + 'ret-help'}
+            />
+          </span>
+          <p className="a-field__error" id={uid + 'ret-err'}>
+            {retainerError}
+          </p>
+          <p className="a-field__help" id={uid + 'ret-help'}>
+            {'Commission: the campaign’s rates (' + base + ').'}
+          </p>
         </div>
         <button type="button" className="a-button -primary m-inviteLinks__create" onClick={create}>
           <Icon name="i-plus" />

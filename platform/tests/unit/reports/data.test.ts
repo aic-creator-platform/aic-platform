@@ -66,6 +66,7 @@ describe.skipIf(!hasDb)('report figures', () => {
     expect(r.settlingDays).toEqual({ from: 'Nov 23', to: 'Dec 6' });
     expect(r.places.map((p) => [p.placement, p.clicks, p.sales])).toEqual([
       ['manychat', 40, 730],
+      ['manychat-growth', 0, 0],
       ['link-in-bio', 5, 250],
       ['facebook-bio-button', 0, 0],
     ]);

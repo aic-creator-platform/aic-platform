@@ -12,7 +12,11 @@ describe('field parsing', () => {
     expect(percentBps.parse('12.5')).toBe(1250);
     expect(percentBps.parse('0.29')).toBe(29);
     expect(percentBps.parse('100')).toBe(10000);
-    expect(percentBps.safeParse('100.01').success).toBe(false);
+    // up to 150%: AIC pays some placements more than the sale
+    expect(percentBps.parse('150')).toBe(15000);
+    expect(percentBps.parse('120.5')).toBe(12050);
+    expect(percentBps.safeParse('150.01').success).toBe(false);
+    expect(percentBps.safeParse('200').success).toBe(false);
   });
   it('turns dollars into cents exactly', () => {
     expect(dollarsCents.parse('$1,250.10')).toBe(125010);

@@ -28,12 +28,14 @@ import { MOCK_PUBLISHERS } from './mock';
 import { amazonClient } from './provider';
 import { buildCreatorLink, TagError } from './tags';
 import { withSession } from './tokens';
+import { linkPlacements } from '@/lib/placements';
 
 /** aa_creativeid per placement (the seed data uses the same codes) */
 export const PLACEMENT_CODE: Record<Placement, string> = {
   manychat: 'mc',
   'link-in-bio': 'lib',
   'facebook-bio-button': 'fb',
+  'manychat-growth': 'mcg',
 };
 
 /** the one sentence a screen shows when Amazon fails; Amazon's own words go to the server log only */
@@ -128,12 +130,15 @@ export async function ensureLinks(
     return answer('not-active', 'Links are made once the creator has joined an active campaign.');
   }
 
-  const placements = (
-    await q
-      .select({ p: creatorPlacements.placement })
-      .from(creatorPlacements)
-      .where(eq(creatorPlacements.creatorId, creatorId))
-  ).map((r) => r.p);
+  // the placements chosen, and the growth link that comes with ManyChat
+  const placements = linkPlacements(
+    (
+      await q
+        .select({ p: creatorPlacements.placement })
+        .from(creatorPlacements)
+        .where(eq(creatorPlacements.creatorId, creatorId))
+    ).map((r) => r.p),
+  );
   if (!placements.length) return answer('no-placements', 'The creator hasn’t chosen their placements yet.');
 
   // a placement is covered by a live link in its slot (an imported console link counts: one live link per slot,
@@ -195,7 +200,12 @@ export async function ensureLinks(
   }
 
   const settings = await getSetting('amazon');
-  const publisherOf = (p: Placement) => settings.publishers[p] || client.defaultPublisherId(p) || null;
+  // the growth link runs in ManyChat: without its own publisher it uses ManyChat's
+  const publisherOf = (p: Placement) =>
+    settings.publishers[p] ||
+    (p === 'manychat-growth' ? settings.publishers.manychat : '') ||
+    client.defaultPublisherId(p) ||
+    null;
   const ready = missing.filter((p) => publisherOf(p));
   const noPublisher = missing.filter((p) => !publisherOf(p));
   if (!ready.length) {

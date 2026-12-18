@@ -25,6 +25,21 @@ export function srcSetFor(src: string): string {
 }
 
 export function Img({ src, alt, className, sizes = '100vw', loading = 'lazy', fetchPriority }: ImgProps) {
+  /* no picture (a campaign whose product photo hasn't been added): a plain product tile, never a stock photo */
+  if (!src) {
+    return (
+      <span
+        className={(className ? className + ' ' : '') + 'a-imgEmpty'}
+        role={alt ? 'img' : undefined}
+        aria-label={alt || undefined}
+        aria-hidden={alt ? undefined : true}
+      >
+        <svg className="a-svg" aria-hidden="true">
+          <use href="#i-store" />
+        </svg>
+      </span>
+    );
+  }
   /* a post's thumbnail from Instagram or Facebook (their CDN address, read by the Meta sync): a plain img, sent
      without a Referer so the app's addresses don't travel to Meta's servers */
   if (/^https:\/\//.test(src)) {

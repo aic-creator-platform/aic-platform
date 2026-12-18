@@ -302,13 +302,11 @@ export function HomeHero({ d }: { d: HomeData }) {
           </div>
         </div>
       </div>
-      {/* ---- counter strip: fixed on the first screen, docks here (stand-in totals, swap list) ---- */}
+      {/* ---- counter strip: fixed on the first screen, docks here. Illustration figures, labelled as such: never
+           shown as AIC's live totals ---- */}
       <CounterStrip>
         <div className="o-counterStrip__row u-container">
-          <span className="o-counterStrip__label">
-            <i className="a-live" aria-hidden="true" />
-            Across AIC
-          </span>
+          <span className="o-counterStrip__label">An example program</span>
           <span className="o-counterStrip__item">
             Creators onboarded <b>{count(d.show.platform.creators)}</b>
           </span>
@@ -321,7 +319,6 @@ export function HomeHero({ d }: { d: HomeData }) {
           <span className="o-counterStrip__item">
             Statements locked <b>{count(d.show.platform.statementsLocked)}</b>
           </span>
-          <span className="o-counterStrip__sync">{'Synced ' + d.show.platform.syncedAgo}</span>
         </div>
       </CounterStrip>
     </section>

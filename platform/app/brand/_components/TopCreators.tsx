@@ -16,6 +16,7 @@ import { Dropdown } from '@/components/ui/Dropdown';
 const PLACES: { value: Place; label: string }[] = [
   { value: 'all', label: 'All placements' },
   { value: 'mc', label: 'ManyChat' },
+  { value: 'mcg', label: 'ManyChat growth' },
   { value: 'fb', label: 'Facebook bio button' },
   { value: 'lib', label: 'Link-in-bio' },
 ];
@@ -165,15 +166,26 @@ export function TopCreators({
                   {rank}
                 </span>
                 <span className="m-board__who" role="cell">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- a fixed-size mark or avatar with its own srcset; images are unoptimized (next.config.ts) */}
-                  <img
-                    className="a-avatar"
-                    src={data.imageBase + c.img}
-                    width="96"
-                    height="96"
-                    alt=""
-                    decoding="async"
-                  />
+                  {c.img ? (
+                    /* eslint-disable-next-line @next/next/no-img-element -- a fixed-size mark or avatar with its own srcset; images are unoptimized (next.config.ts) */
+                    <img
+                      className="a-avatar"
+                      src={data.imageBase + c.img}
+                      width="96"
+                      height="96"
+                      alt=""
+                      decoding="async"
+                    />
+                  ) : (
+                    <span className="a-initials" aria-hidden="true">
+                      {c.n
+                        .split(/\s+/)
+                        .filter(Boolean)
+                        .slice(0, 2)
+                        .map((w) => w[0]!.toUpperCase())
+                        .join('')}
+                    </span>
+                  )}
                   <span>
                     <a className="m-board__name" href={data.creatorHref + c.h}>
                       {c.n}

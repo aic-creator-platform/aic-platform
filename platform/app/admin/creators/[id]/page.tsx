@@ -110,8 +110,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 <section aria-labelledby="rules-title">
                   <div className="u-sectionHead">
                     <h2 id="rules-title">Commission rules</h2>
-                    <a className="a-link" href={ROUTES.adminCommissions}>
-                      Edit
+                    <a className="a-link" href={ROUTES.adminCommissions + '?creator=' + encodeURIComponent(me.name)}>
+                      Edit rates and retainer
                     </a>
                   </div>
                   <div className="m-card">
@@ -119,6 +119,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                       <div className="m-kv__row">
                         <dt>ManyChat</dt>
                         <dd>{pct(rule?.rates.mc)}</dd>
+                      </div>
+                      <div className="m-kv__row">
+                        <dt>ManyChat growth</dt>
+                        <dd>{pct(rule?.rates.mcg)}</dd>
                       </div>
                       <div className="m-kv__row">
                         <dt>Link-in-bio</dt>

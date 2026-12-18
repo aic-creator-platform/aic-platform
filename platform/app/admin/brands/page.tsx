@@ -6,7 +6,7 @@ import { DialogOpen, Dialogs, ModalDialog } from '@/components/ui/Dialogs';
 import { CheckedForm, CheckedInput, FieldError, FormConfirm } from '@/components/ui/Form';
 import { Icon } from '@/components/ui/Icon';
 import { addBrand } from '@/lib/actions/forms';
-import { getAccessRequest, listBrands } from '@/lib/data';
+import { countArchivedBrands, getAccessRequest, listBrands } from '@/lib/data';
 import { ROUTES } from '@/lib/routes';
 import { requireArea } from '@/lib/server/viewer';
 import { Dropdown } from '@/components/ui/Dropdown';
@@ -19,11 +19,17 @@ export const metadata: Metadata = {
 
 const RULES = { brand_user_email: { error: 'Enter an email we can reply to.' } };
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ from?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ from?: string; archived?: string }> }) {
   await requireArea('admin');
-  // ?from=<request id>: Add a brand filled in from that access request (Access requests, Add brand)
-  const { from } = await searchParams;
-  const [brands, request] = await Promise.all([listBrands(), from ? getAccessRequest(from) : null]);
+  // ?from=<request id>: Add a brand filled in from that access request (Access requests, Add brand);
+  // ?archived=1: the archived brands instead
+  const { from, archived } = await searchParams;
+  const showArchived = archived === '1';
+  const [brands, request, archivedCount] = await Promise.all([
+    listBrands(showArchived),
+    from ? getAccessRequest(from) : null,
+    countArchivedBrands(),
+  ]);
   /* each brand's name links to its page, by slug */
   const links = brands.rows
     .map((r) => r[brands.head.indexOf('Brand')] + '>' + ROUTES.adminBrands + '/' + r[brands.head.indexOf('Slug')])
@@ -35,7 +41,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
           <TableBox>
             <div className="o-appCol">
               <div className="o-pageHead">
-                <h1 className="u-title">Brands</h1>
+                <h1 className="u-title">{showArchived ? 'Archived brands' : 'Brands'}</h1>
                 <div className="o-pageHead__actions">
                   <DialogOpen dialog="add-brand" className="a-button -primary">
                     <Icon name="i-plus" />
@@ -56,7 +62,21 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                 rowid="1"
                 links={links}
                 cols="Brand:lead|Marketplace:meta|Amazon Ads:pill|Campaigns:num|Creators:num|Final sales, 30 days:money|Last sync:meta"
+                empty={showArchived ? 'No archived brands.' : 'No brands match that search.'}
               />
+              {showArchived ? (
+                <p className="u-note">
+                  <a className="a-link" href={ROUTES.adminBrands}>
+                    Back to brands
+                  </a>
+                </p>
+              ) : archivedCount > 0 ? (
+                <p className="u-note">
+                  <a className="a-link" href={ROUTES.adminBrands + '?archived=1'}>
+                    {'Archived brands (' + archivedCount + ')'}
+                  </a>
+                </p>
+              ) : null}
             </div>
           </TableBox>
           <ModalDialog className="m-dialog" id="add-brand" aria-labelledby="add-brand-title">

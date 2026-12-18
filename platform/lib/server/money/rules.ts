@@ -68,7 +68,12 @@ export interface FoundTerms {
   platform: Rule | null;
 }
 
-export const NO_RATES: Readonly<Rates> = Object.freeze({ manychat: 0, 'link-in-bio': 0, 'facebook-bio-button': 0 });
+export const NO_RATES: Readonly<Rates> = Object.freeze({
+  manychat: 0,
+  'link-in-bio': 0,
+  'facebook-bio-button': 0,
+  'manychat-growth': 0,
+});
 
 /** a campaign follows its brand's rules unless its rates are set (the database keeps all three set or none) */
 export function campaignHasOwnRates(c: Pick<CampaignTerms, 'rates'>): c is { rates: Rates } {
@@ -242,6 +247,7 @@ export async function loadRuleBook(q: Db | Tx, opts: { through: string; brandIds
       manychat: commissionRules.rateManychatBps,
       linkInBio: commissionRules.rateLinkInBioBps,
       fbBio: commissionRules.rateFbBioBps,
+      growth: commissionRules.rateManychatGrowthBps,
       retainerCents: commissionRules.retainerCents,
     })
     .from(commissionRules)
@@ -266,19 +272,26 @@ export async function loadRuleBook(q: Db | Tx, opts: { through: string; brandIds
             manychat: campaigns.rateManychatBps,
             linkInBio: campaigns.rateLinkInBioBps,
             fbBio: campaigns.rateFbBioBps,
+            growth: campaigns.rateManychatGrowthBps,
           })
           .from(campaigns)
           .where(scoped ? inArray(campaigns.brandId, brandIds) : undefined);
-  const rates = (r: { manychat: number; linkInBio: number; fbBio: number }): Rates => ({
+  const rates = (r: { manychat: number; linkInBio: number; fbBio: number; growth: number }): Rates => ({
     manychat: r.manychat,
     'link-in-bio': r.linkInBio,
     'facebook-bio-button': r.fbBio,
+    'manychat-growth': r.growth,
   });
   // all three set or all three null (campaigns_rates_all_or_none); one missing is read as following the brand
-  const campaignRates = (c: { manychat: number | null; linkInBio: number | null; fbBio: number | null }) =>
-    c.manychat === null || c.linkInBio === null || c.fbBio === null
+  const campaignRates = (c: {
+    manychat: number | null;
+    linkInBio: number | null;
+    fbBio: number | null;
+    growth: number | null;
+  }) =>
+    c.manychat === null || c.linkInBio === null || c.fbBio === null || c.growth === null
       ? null
-      : rates({ manychat: c.manychat, linkInBio: c.linkInBio, fbBio: c.fbBio });
+      : rates({ manychat: c.manychat, linkInBio: c.linkInBio, fbBio: c.fbBio, growth: c.growth });
   return new RuleBook(
     ruleRows.map((r) => ({
       id: r.id,

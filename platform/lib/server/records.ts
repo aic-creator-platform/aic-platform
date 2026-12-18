@@ -3,7 +3,7 @@
    A campaign gets its Amazon aa_campaignid here, unique for the brand, so every creator link made later carries it. */
 import 'server-only';
 import { and, eq, sql } from 'drizzle-orm';
-import { brands, campaigns, users, accessRequests } from '@/db/schema';
+import { brands, campaigns, users, accessRequests, trackingLinks } from '@/db/schema';
 import { slugify } from './applications';
 import { audit } from './audit';
 import { emitEvent } from './webhooks';
@@ -162,6 +162,195 @@ export async function createCampaign(
       entityId: c.id,
       brandId: brand.id,
       after: { name: v.name, asin, startsOn: v.startsOn, endsOn: v.endsOn ?? null },
+    });
+  });
+}
+
+/** Renames a brand (its name and the two-letter tile); its address (slug) stays, so links keep working. */
+export async function updateBrand(
+  actor: Viewer,
+  brandId: string,
+  v: { name: string; initials: string },
+): Promise<void> {
+  if (actor.role !== 'admin') throw new ActionError('Only the AIC team can edit brands.', 'forbidden');
+  const name = v.name.trim().slice(0, 120);
+  if (!name) throw new ActionError('Enter the brand’s name.');
+  const initials = (v.initials.trim() || name)
+    .replace(/[^A-Za-z0-9]/g, '')
+    .slice(0, 2)
+    .toUpperCase();
+  await db().transaction(async (tx) => {
+    const [b] = await tx.select().from(brands).where(eq(brands.id, brandId)).limit(1);
+    if (!b) throw new ActionError('That brand no longer exists.', 'not-found');
+    if (b.name === name && b.initials === initials) return;
+    await tx.update(brands).set({ name, initials, updatedAt: new Date() }).where(eq(brands.id, brandId));
+    await audit(tx, actor, {
+      action: 'brand.update',
+      entityType: 'brand',
+      entityId: brandId,
+      brandId,
+      before: { name: b.name, initials: b.initials },
+      after: { name, initials },
+    });
+  });
+}
+
+/** Archives a brand (or restores it). An archived brand leaves the lists, its Amazon sync and report emails stop,
+    and no new links are made; its figures, statements and links are kept. Restoring brings it all back. */
+export async function setBrandArchived(actor: Viewer, brandId: string, archived: boolean): Promise<void> {
+  if (actor.role !== 'admin') throw new ActionError('Only the AIC team can archive brands.', 'forbidden');
+  await db().transaction(async (tx) => {
+    const [b] = await tx.select().from(brands).where(eq(brands.id, brandId)).limit(1);
+    if (!b) throw new ActionError('That brand no longer exists.', 'not-found');
+    if (!!b.archivedAt === archived) return;
+    await tx
+      .update(brands)
+      .set({ archivedAt: archived ? new Date() : null, updatedAt: new Date() })
+      .where(eq(brands.id, brandId));
+    await audit(tx, actor, {
+      action: archived ? 'brand.archive' : 'brand.restore',
+      entityType: 'brand',
+      entityId: brandId,
+      brandId,
+      after: { name: b.name },
+    });
+    if (archived) await emitEvent(tx, 'brand.archived', { brandId, slug: b.slug, name: b.name });
+  });
+}
+
+/** the hosts Amazon serves product images from: a campaign's photo is a link to one of them */
+const IMAGE_HOSTS =
+  /^(m\.media-amazon\.com|images-na\.ssl-images-amazon\.com|images-eu\.ssl-images-amazon\.com|images-fe\.ssl-images-amazon\.com|ecx\.images-amazon\.com)$/;
+
+/** a product image link from Amazon's image site, or '' for none; anything else is refused */
+export function parseImageLink(input: string): string {
+  const t = input.trim();
+  if (!t) return '';
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    throw new ActionError('Paste the link to the product image on Amazon, or leave it empty.');
+  }
+  if (u.protocol !== 'https:' || !IMAGE_HOSTS.test(u.hostname) || !/\.(jpe?g|png|webp|gif)$/i.test(u.pathname))
+    throw new ActionError(
+      'Use the product image’s own link from Amazon (it starts with https://m.media-amazon.com/images/).',
+    );
+  return u.toString().slice(0, 500);
+}
+
+const lines = (list: string[]) =>
+  list
+    .map((x) => x.trim().replace(/^[-*•]\s*/, ''))
+    .filter(Boolean)
+    .slice(0, 20)
+    .map((x) => x.slice(0, 300));
+
+export interface CampaignEdit {
+  name: string;
+  productName: string;
+  productLine: string;
+  /** the product page link or ASIN; a different product is refused once the campaign has links */
+  product: string;
+  /** a product image link from Amazon, or '' */
+  image: string;
+  startsOn: string;
+  endsOn: string | null;
+  brief: string;
+  dos: string[];
+  donts: string[];
+  deliverables: string[];
+}
+
+/** Edits a campaign: its name, product details and photo, dates, and the brief creators see (brief, do's, don'ts,
+    what to post). Its slug and Amazon id stay, so links keep working. The product itself can change only before any
+    link is made: links already shared point at it. One audit row lists what changed. */
+export async function updateCampaign(actor: Viewer, campaignId: string, v: CampaignEdit): Promise<void> {
+  if (actor.role !== 'admin') throw new ActionError('Only the AIC team can edit campaigns.', 'forbidden');
+  if (!v.name.trim()) throw new ActionError('Give the campaign a name.');
+  if (v.endsOn && v.endsOn < v.startsOn) throw new ActionError('The end date is before the start date.');
+  const image = parseImageLink(v.image);
+  await db().transaction(async (tx) => {
+    const [c] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1).for('update');
+    if (!c) throw new ActionError('That campaign no longer exists.', 'not-found');
+    const [b] = await tx.select({ marketplace: brands.marketplace }).from(brands).where(eq(brands.id, c.brandId));
+    let asin = c.productAsin;
+    let productUrl = c.productUrl;
+    const asked = v.product.trim();
+    if (asked && parseProduct(asked) !== c.productAsin) {
+      const [link] = await tx
+        .select({ id: trackingLinks.id })
+        .from(trackingLinks)
+        .where(eq(trackingLinks.campaignId, c.id))
+        .limit(1);
+      if (link)
+        throw new ActionError(
+          'Creators already have links to this product. To promote a different product, create a new campaign.',
+        );
+      asin = parseProduct(asked);
+      productUrl = 'https://www.' + b.marketplace + '/dp/' + asin;
+    }
+    const next = {
+      name: v.name.trim().slice(0, 120),
+      productName: (v.productName.trim() || asin || c.productName).slice(0, 200),
+      productLine: v.productLine.trim().slice(0, 200) || null,
+      productAsin: asin,
+      productUrl,
+      productImageKey: image || null,
+      startsOn: v.startsOn,
+      endsOn: v.endsOn,
+      brief: v.brief.trim().slice(0, 4000),
+      dos: lines(v.dos),
+      donts: lines(v.donts),
+      deliverables: lines(v.deliverables),
+    };
+    const changed = (Object.keys(next) as (keyof typeof next)[]).filter(
+      (k) => JSON.stringify(next[k] ?? null) !== JSON.stringify(c[k] ?? null),
+    );
+    if (!changed.length) return;
+    await tx
+      .update(campaigns)
+      .set({ ...next, updatedAt: new Date() })
+      .where(eq(campaigns.id, c.id));
+    await audit(tx, actor, {
+      action: 'campaign.update',
+      entityType: 'campaign',
+      entityId: c.id,
+      brandId: c.brandId,
+      before: Object.fromEntries(changed.map((k) => [k, c[k] ?? null])),
+      after: { name: next.name, changed },
+    });
+  });
+}
+
+/** Ends a campaign today, archives it (hidden from lists, no new links), or reopens it (live again, no end date). */
+export async function setCampaignState(
+  actor: Viewer,
+  campaignId: string,
+  state: 'end' | 'archive' | 'reopen',
+  today = new Date().toISOString().slice(0, 10),
+): Promise<void> {
+  if (actor.role !== 'admin') throw new ActionError('Only the AIC team can change a campaign.', 'forbidden');
+  await db().transaction(async (tx) => {
+    const [c] = await tx.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1).for('update');
+    if (!c) throw new ActionError('That campaign no longer exists.', 'not-found');
+    const set =
+      state === 'end'
+        ? { endsOn: c.endsOn && c.endsOn < today ? c.endsOn : today < c.startsOn ? c.startsOn : today }
+        : state === 'archive'
+          ? { status: 'archived' as const }
+          : { status: 'active' as const, endsOn: c.endsOn && c.endsOn < today ? null : c.endsOn };
+    await tx
+      .update(campaigns)
+      .set({ ...set, updatedAt: new Date() })
+      .where(eq(campaigns.id, c.id));
+    await audit(tx, actor, {
+      action: 'campaign.' + state,
+      entityType: 'campaign',
+      entityId: c.id,
+      brandId: c.brandId,
+      before: { status: c.status, endsOn: c.endsOn },
+      after: { name: c.name, ...set },
     });
   });
 }

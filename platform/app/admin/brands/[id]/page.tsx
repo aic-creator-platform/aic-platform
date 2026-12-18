@@ -15,16 +15,19 @@ import {
   getBrandConnection,
   getBrand,
   getBrandOverview,
-  getDailySeries,
+  getCsvImportChoices,
   listBrandCreatorSlugs,
   listBrandCreators,
   listBrandTeam,
   listCampaigns,
 } from '@/lib/data';
-import { count, moneyText, pageLabel } from '@/lib/format';
+import { count, moneyText } from '@/lib/format';
 import { FUNNEL, totals } from '@/lib/overview';
 import { ROUTES } from '@/lib/routes';
 import { requireArea } from '@/lib/server/viewer';
+import { BrandControls } from './_components/BrandControls';
+import { CsvImport } from './_components/CsvImport';
+import { removeTeammate } from '@/lib/actions/forms';
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   await requireArea('admin');
@@ -52,19 +55,20 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const ref = await findBrandRef((await params).id);
   if (!ref) notFound();
   const id = ref.id;
-  const [campaigns, brandCreators, brandTeam, series, brand, ov, people, conn] = await Promise.all([
+  const [campaigns, brandCreators, brandTeam, brand, ov, people, conn, importChoices] = await Promise.all([
     listCampaigns(id),
     listBrandCreators(id),
     listBrandTeam(id),
-    getDailySeries(id),
     getBrand(id),
     getBrandOverview(id),
     listBrandCreatorSlugs(id),
     getBrandConnection(id),
+    getCsvImportChoices(id),
   ]);
   const creatorLinks = people.map((p) => p.name + '>' + ROUTES.adminCreators + '/' + p.slug).join(';');
   const sales = totals(ov, 'sales');
-  const win = series.days.slice(series.finalDays);
+  // the settling days of the brand's own 30 days (the overview's figures)
+  const win = ov.days.slice(ov.finalDays);
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>
       <Dialogs ids={['invite-user', 'revoke-key']}>
@@ -76,7 +80,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             </a>
             <div className="o-pageHead">
               <h1 className="u-title">{ref.name}</h1>
-              <span className={'a-status -' + conn.tone}>{conn.status}</span>
+              {ref.archived ? (
+                <span className="a-status -neutral">Archived</span>
+              ) : (
+                <span className={'a-status -' + conn.tone}>{conn.status}</span>
+              )}
               <span className="o-pageHead__meta">{brand.marketplaceLabel}</span>
               <div className="o-pageHead__actions">
                 <a className="a-button -secondary" href={'/view-brand?brand=' + encodeURIComponent(ref.slug)}>
@@ -87,6 +95,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 </DialogOpen>
               </div>
             </div>
+            <BrandControls id={ref.id} name={ref.name} initials={ref.initials} archived={ref.archived} />
             <Tabs ids={TABS.map((t) => t[0])}>
               <div className="m-tabs" role="tablist" aria-label={ref.name}>
                 {TABS.map(([tab, panel, label]) => (
@@ -111,7 +120,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                     </p>
                     <ReadableWindow
                       days={win.map((d, k) => ({
-                        label: windowDayLabel(d, k, win.length, moneyText(series.sales[series.finalDays + k])),
+                        label: windowDayLabel(d, k, win.length, moneyText(ov.series.sales[ov.finalDays + k] ?? 0)),
                         age: win.length - k,
                       }))}
                       barLabel="The last 14 days of clicks, oldest first"
@@ -165,28 +174,26 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                   avatar="portrait"
                   links={creatorLinks}
                   cols="Creator:person|Campaigns:meta|Clicks:num|Purchases:num|Final sales:money|Settling:settle|Form:form"
+                  pageSize={20}
                 />
-                <div className="m-pager">
-                  <span>{pageLabel(brand.creatorCount)}</span>
-                  <span className="m-pager__btns">
-                    <button className="a-button -secondary -sm" type="button" disabled>
-                      Previous
-                    </button>
-                    <a
-                      className="a-button -secondary -sm"
-                      href={'/view-brand?brand=' + encodeURIComponent(ref.slug) + '&to=creators'}
-                    >
-                      Next
-                    </a>
-                  </span>
-                </div>
               </TabPanel>
               <TabPanel className="m-tabPanel" id="p-te" tab="team" tabIndex={0}>
                 <QuietTable
                   data={brandTeam}
                   label={ref.name + ' team'}
                   avatar="initials"
-                  cols="Name:person|Email:meta|Last active:meta"
+                  cols="Name:person|Email:meta|Last active:meta|Role:text"
+                  rowActions={[
+                    {
+                      label: 'Remove',
+                      when: { col: 'Role', values: ['Member', 'Owner'] },
+                      action: removeTeammate,
+                      fields: { user: 'Id', brand_id: 'Brand id' },
+                      confirm: 'They lose access to this brand.',
+                      done: 'Removed from the team.',
+                      danger: true,
+                    },
+                  ]}
                 />
               </TabPanel>
               <TabPanel className="m-tabPanel" id="p-am" tab="amazon" tabIndex={0}>
@@ -204,6 +211,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                     </div>
                   </dl>
                 </div>
+                <CsvImport brandId={id} campaigns={importChoices} />
               </TabPanel>
               <TabPanel className="m-tabPanel" id="p-ke" tab="api-keys" tabIndex={0}>
                 <div className="m-card">

@@ -130,7 +130,7 @@ const ENDPOINTS: { id: string; path: string; text: string; params: Param[]; exam
       ['group', 'day (when left out), creator, placement or campaign.'],
       ['campaign_id', 'Only this campaign.'],
       ['creator_id', 'Only this creator.'],
-      ['placement', 'manychat, link-in-bio or facebook-bio-button.'],
+      ['placement', 'manychat, manychat-growth, link-in-bio or facebook-bio-button.'],
       ['limit', 'How many rows a page holds: 1 to 500, 100 when left out.'],
       ['cursor', 'The nextCursor from the page before.'],
     ],
@@ -167,6 +167,7 @@ const EVENTS: [string, string][] = [
   ['creator.activated', 'A creator finished onboarding and is live.'],
   ['statement.locked', 'A month’s statements were locked for payment.'],
   ['statement.paid', 'A month’s statements were marked paid.'],
+  ['endpoint.test', 'Sent by Send a test event in Settings. Nothing changed.'],
 ];
 
 const VERIFY = `import { createHmac, timingSafeEqual } from 'node:crypto';

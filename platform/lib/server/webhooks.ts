@@ -31,6 +31,8 @@ export const EVENT_TYPES = [
   'creator.activated',
   'statement.locked',
   'statement.paid',
+  /** "Send a test event" on Settings: nothing changed, the endpoint is being checked */
+  'endpoint.test',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 export const SIGNATURE_HEADER = 'X-AIC-Signature';
@@ -265,3 +267,29 @@ export const WEBHOOK_JOBS: Record<string, JobHandler> = {
     await deliverEvent(event);
   },
 };
+
+/** "Send a test event" (Settings, Subscriptions): one signed endpoint.test event, sent now rather than queued, so the
+    screen can say whether the endpoint took it. Answers a sentence for the screen, never the endpoint's own words. */
+export async function sendTestEvent(): Promise<string> {
+  const { endpointUrl } = await getSetting('subscriptions');
+  if (!endpointUrl) return 'Save an endpoint URL first.';
+  const event: WebhookEvent = {
+    id: 'evt_' + newToken(18),
+    type: 'endpoint.test',
+    createdAt: new Date().toISOString(),
+    data: { message: 'A test event from the AIC Creator Platform. Nothing changed.' },
+  };
+  eventSchema.parse(event);
+  try {
+    await deliverEvent(event);
+    return 'Test event delivered: your endpoint answered with success.';
+  } catch (err) {
+    const m = err instanceof Error ? err.message : '';
+    const status = /answered (\d{3})/.exec(m)?.[1];
+    return status
+      ? 'Your endpoint answered ' + status + '. It must answer with a 2xx status.'
+      : /private address|public https/.test(m)
+        ? 'That endpoint isn’t a public https address.'
+        : 'The test event couldn’t be delivered. Check the endpoint URL and that it’s reachable.';
+  }
+}

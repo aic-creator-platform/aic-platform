@@ -60,6 +60,23 @@ describe.skipIf(!hasDb)('computeMonth', () => {
     expect(st.computedAt).toBeInstanceOf(Date);
   });
 
+  it('prices the ManyChat growth link at its own rate, and a rate above 100% (up to 150%)', async () => {
+    // ManyChat 10%, link-in-bio 150%, Facebook bio button 6%, ManyChat growth 12.5%
+    const w = await makeWorld({ brandRule: [1000, 15_000, 600, 1250] });
+    const c = w.creators[0];
+    await sale(c.links['manychat-growth'], '2026-10-03', 40_000); // 12.5% = 5000
+    await sale(c.links.manychat, '2026-10-03', 10_000); // 10% = 1000
+    await sale(c.links['link-in-bio'], '2026-10-04', 20_001); // 150% = 30001.5, half up
+    await run('2026-10', [w.brandId]);
+    const st = (await statementOf(c.id, w.brandId, '2026-10'))!;
+    expect(st.lines).toEqual([
+      { placement: 'manychat', rateBps: 1000, baseCents: 10_000, amountCents: 1000 },
+      { placement: 'manychat-growth', rateBps: 1250, baseCents: 40_000, amountCents: 5000 },
+      { placement: 'link-in-bio', rateBps: 15_000, baseCents: 20_001, amountCents: 30_002 },
+    ]);
+    expect(st).toMatchObject({ salesBaseCents: 70_001, commissionCents: 36_002, totalCents: 36_002 });
+  });
+
   it('splits settling from final at the 14-day window and turns final on the right day', async () => {
     const w = await makeWorld();
     const c = w.creators[0];
@@ -115,6 +132,7 @@ describe.skipIf(!hasDb)('computeMonth', () => {
       rateManychatBps: 1200,
       rateLinkInBioBps: 800, // unchanged: the link-in-bio days before and after merge
       rateFbBioBps: 600,
+      rateManychatGrowthBps: 1200,
     });
     await sale(c.links.manychat, '2026-10-09', 5_000);
     await sale(c.links.manychat, '2026-10-10', 5_000);
@@ -364,6 +382,7 @@ describe.skipIf(!hasDb)('computeMonth', () => {
       rateManychatBps: 500,
       rateLinkInBioBps: 400,
       rateFbBioBps: 300,
+      rateManychatGrowthBps: 500,
     });
     const w = await makeWorld({ brandRule: null });
     await sale(w.creators[0].links['link-in-bio'], '2019-03-05', 10_000);
@@ -391,6 +410,7 @@ describe.skipIf(!hasDb)('computeMonth', () => {
           rateManychatBps: 1750,
           rateLinkInBioBps: 1250,
           rateFbBioBps: 0,
+          rateManychatGrowthBps: 1750,
         })
         .returning({ id: s.campaigns.id });
       let seed = 7;
@@ -404,6 +424,7 @@ describe.skipIf(!hasDb)('computeMonth', () => {
             rateManychatBps: 1111,
             rateLinkInBioBps: 777,
             rateFbBioBps: 333,
+            rateManychatGrowthBps: 1111,
           },
           {
             brandId: w.brandId,
@@ -411,6 +432,7 @@ describe.skipIf(!hasDb)('computeMonth', () => {
             rateManychatBps: 1234,
             rateLinkInBioBps: 0,
             rateFbBioBps: 999,
+            rateManychatGrowthBps: 1234,
           },
         ]);
       await creatorRule(w.brandId, w.creators[0].id, '2026-10-03', [1500, 1500, 1500]);

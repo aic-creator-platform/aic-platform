@@ -1,6 +1,7 @@
 /* AIC Creator Platform: the brand chrome. One navy bar: the brand's name, search in the middle
    (Ctrl K), then sync state, the date range, notifications and account. Under it the section tabs; Links adds sub
    tabs for tracking links and placements. The admin-view banner sits above the bar when an admin looks in. */
+import { AppColours, AppWordmark } from './AppBrand';
 import { MeAvatar, MeName, MeSub } from '@/components/session/Me';
 import { Icon } from '@/components/ui/Icon';
 import { ROUTES } from '@/lib/routes';
@@ -36,7 +37,8 @@ export function BrandChrome({ search, chrome }: { search: SearchIndex; chrome: B
       </AdminViewBanner>
       <AppTop>
         <div className="o-bar">
-          <Wordmark href={ROUTES.brand} className="o-bar__mark" full={false} />
+          <AppWordmark href={ROUTES.brand} className="o-bar__mark" />
+          <AppColours />
           <span className="o-bar__sep" aria-hidden="true" />
           <SpaceName initials={chrome.brand.initials} name={chrome.brand.name} role="Brand" href={ROUTES.brand} />
           <PanelTrigger panel="panel-search" className="o-bar__search">

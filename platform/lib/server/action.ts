@@ -4,6 +4,7 @@
    anything unexpected (logged on the server by action name only, never with the submitted values). Next's
    redirect() and notFound() pass through. */
 import 'server-only';
+import { MAX_RATE_BPS } from '@/db/schema';
 import { revalidatePath } from 'next/cache';
 import { unstable_rethrow } from 'next/navigation';
 import { z } from 'zod';
@@ -20,6 +21,16 @@ const REFRESHES = new Set([
   'approveApplication',
   'declineApplication',
   'createCampaign',
+  'updateCampaign',
+  'updateBrand',
+  'setUserActive',
+  'setCreatorActive',
+  'removeFromCampaign',
+  'removeTeammate',
+  'answerInvite',
+  'saveMoneySettings',
+  'setBrandArchived',
+  'setCampaignState',
   'inviteCreators',
   'inviteUser',
   'inviteTeammate',
@@ -117,7 +128,7 @@ export const percentBps = z
   .trim()
   .regex(/^\d{1,3}(\.\d{1,2})?$/, 'Use a number like 12.5.')
   .transform(hundredths)
-  .refine((n) => n >= 0 && n <= 10000, 'Use a number from 0 to 100.');
+  .refine((n) => n >= 0 && n <= MAX_RATE_BPS, 'Use a number from 0 to 150.');
 /** dollars typed by a person ("1,250.00", "$400") as cents */
 export const dollarsCents = z
   .string()

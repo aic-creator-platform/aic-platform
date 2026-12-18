@@ -58,6 +58,11 @@ export const SETTINGS = {
       manychat: z.string().regex(/^[A-Za-z0-9_-]{0,64}$/),
       'link-in-bio': z.string().regex(/^[A-Za-z0-9_-]{0,64}$/),
       'facebook-bio-button': z.string().regex(/^[A-Za-z0-9_-]{0,64}$/),
+      /** empty: the growth link uses ManyChat's publisher (saved settings from before it existed read as empty) */
+      'manychat-growth': z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{0,64}$/)
+        .default(''),
     }),
   }),
 } as const;
@@ -77,7 +82,7 @@ export const DEFAULTS: { [K in SettingKey]: SettingValue<K> } = {
   subscriptions: { endpointUrl: '' },
   'sync-alerts': { enabled: true, recipients: [] },
   money: { base: 'promoted', lockAfterDays: 14, timezone: 'UTC' },
-  amazon: { publishers: { manychat: '', 'link-in-bio': '', 'facebook-bio-button': '' } },
+  amazon: { publishers: { manychat: '', 'link-in-bio': '', 'facebook-bio-button': '', 'manychat-growth': '' } },
 };
 
 /* one read per key per request: a page's loaders each ask for the money settings, and every round trip to a hosted

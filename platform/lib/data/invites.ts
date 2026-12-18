@@ -41,6 +41,7 @@ async function platformRates(): Promise<Record<PlacementKind, number>> {
     manychat: pct(r?.rateManychatBps ?? 1000),
     'link-in-bio': pct(r?.rateLinkInBioBps ?? 800),
     'facebook-bio-button': pct(r?.rateFbBioBps ?? 600),
+    'manychat-growth': pct(r?.rateManychatGrowthBps ?? r?.rateManychatBps ?? 1000),
   };
 }
 
@@ -235,6 +236,7 @@ export async function getCampaignInviteView(token: string | undefined): Promise<
         manychat: pct(own.rateManychatBps),
         'link-in-bio': pct(own.rateLinkInBioBps),
         'facebook-bio-button': pct(own.rateFbBioBps),
+        'manychat-growth': pct(own.rateManychatGrowthBps),
       }
     : await campaignRates(row.campaignId);
   const { getViewer } = await import('@/lib/server/viewer');
@@ -314,6 +316,7 @@ export async function getInviteLinkView(token: string | undefined): Promise<Camp
         manychat: pct(link.rateManychatBps),
         'link-in-bio': pct(link.rateLinkInBioBps),
         'facebook-bio-button': pct(link.rateFbBioBps),
+        'manychat-growth': pct(link.rateManychatGrowthBps),
       },
     },
     brief: {

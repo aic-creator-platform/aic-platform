@@ -1,21 +1,25 @@
 'use client';
 /* AIC Creator Platform: the Amazon Attribution publisher each placement's creator links are tagged to. Amazon makes
    no link until its placement has one, so this is set once, after the first brand connects (Amazon's list is read
-   through a connected brand). Saving also makes every connected brand's waiting links. */
+   through a connected brand). Saving also makes every connected brand's waiting links. The ManyChat growth link
+   can have its own publisher, or use ManyChat's (left empty). */
 import { useState } from 'react';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { fieldsOf, submit } from '@/lib/actions';
 import { saveAmazonPublishers } from '@/lib/actions/forms';
 import { PLACEMENT_NAME } from '@/lib/placements';
+import type { PlacementKind } from '@/lib/types';
 
-type Kind = 'manychat' | 'facebook-bio-button' | 'link-in-bio';
-const ORDER: Kind[] = ['manychat', 'facebook-bio-button', 'link-in-bio'];
+type Kind = PlacementKind;
+const ORDER: Kind[] = ['manychat', 'manychat-growth', 'facebook-bio-button', 'link-in-bio'];
 const FIELD: Record<Kind, string> = {
   manychat: 'publisher_manychat',
+  'manychat-growth': 'publisher_manychat_growth',
   'facebook-bio-button': 'publisher_facebook_bio_button',
   'link-in-bio': 'publisher_link_in_bio',
 };
+const SAME_AS_MANYCHAT = { value: '', label: 'Same as ManyChat' };
 
 export function AmazonPublishers({
   chosen,
@@ -46,7 +50,8 @@ export function AmazonPublishers({
   const options = (kind: Kind) => {
     const list = publishers.map((p) => ({ value: p.id, label: p.name }));
     const saved = chosen[kind];
-    return saved && !list.some((o) => o.value === saved) ? [{ value: saved, label: saved }, ...list] : list;
+    const all = saved && !list.some((o) => o.value === saved) ? [{ value: saved, label: saved }, ...list] : list;
+    return kind === 'manychat-growth' ? [SAME_AS_MANYCHAT, ...all] : all;
   };
 
   return (

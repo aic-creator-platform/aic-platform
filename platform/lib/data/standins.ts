@@ -49,7 +49,20 @@ export const OVERVIEW_PLACES: OverviewPlacement[] = [
   { id: 'fb', name: 'Facebook bio button', clicks: 4587, fin: 6462.94, rep: 4530.39, proj: 5449.21 },
 ];
 
-export const OVERVIEW_CREATORS: OverviewCreator[] = [
+/* the illustration predates the ManyChat growth link: it reads zero there, so the totals stay as drawn */
+type StandInCreator = Omit<OverviewCreator, 'fin' | 'rep' | 'proj' | 'clk' | 'form'> & {
+  [K in 'fin' | 'rep' | 'proj' | 'clk']: Omit<OverviewCreator[K], 'mcg'>;
+} & { form: Omit<OverviewCreator['form'], 'mcg'> };
+const withGrowth = (c: StandInCreator): OverviewCreator => ({
+  ...c,
+  fin: { ...c.fin, mcg: 0 },
+  rep: { ...c.rep, mcg: 0 },
+  proj: { ...c.proj, mcg: 0 },
+  clk: { ...c.clk, mcg: 0 },
+  form: { ...c.form, mcg: [0, 0, 0, 0, 0, 0] },
+});
+
+const CREATORS_DRAWN: StandInCreator[] = [
   {
     n: 'Imani Brooks',
     h: 'imanimakes',
@@ -131,11 +144,13 @@ export const OVERVIEW_CREATORS: OverviewCreator[] = [
     form: { all: [1, 0, 1, 1, 0, -1], mc: [1, 0, 0, 0, -1, 0], lib: [0, 0, -1, 1, 0, 1], fb: [1, 1, 1, 1, 0, 1] },
   },
 ];
+export const OVERVIEW_CREATORS: OverviewCreator[] = CREATORS_DRAWN.map(withGrowth);
 
 /** last week's position for each of this week's positions, per placement, so a move is always possible from that rank */
 export const OVERVIEW_LAST_WEEK = {
   all: [1, 0, 2, 4, 3, 5, 7, 6],
   mc: [0, 3, 1, 2, 5, 4, 6, 7],
+  mcg: [0, 1, 2, 3, 4, 5, 6, 7],
   lib: [2, 0, 1, 3, 4, 7, 5, 6],
   fb: [1, 2, 0, 3, 6, 4, 5, 7],
 };

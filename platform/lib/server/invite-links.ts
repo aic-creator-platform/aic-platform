@@ -23,7 +23,7 @@ export interface LinkTerms {
   expiresAt: Date;
   template: string;
   /** basis points */
-  rates: { manychat: number; linkInBio: number; fbBio: number };
+  rates: { manychat: number; linkInBio: number; fbBio: number; growth: number };
   retainerCents: number;
 }
 
@@ -39,6 +39,7 @@ function toView(row: typeof inviteLinks.$inferSelect, token: string): InviteLink
       manychat: pct(row.rateManychatBps),
       'link-in-bio': pct(row.rateLinkInBioBps),
       'facebook-bio-button': pct(row.rateFbBioBps),
+      'manychat-growth': pct(row.rateManychatGrowthBps),
     },
     retainer: row.retainerCents ? row.retainerCents / 100 : undefined,
     revoked: !!row.revokedAt || row.expiresAt < new Date(),
@@ -79,6 +80,7 @@ export async function createInviteLink(actor: Viewer, campaignId: string, t: Lin
         rateManychatBps: t.rates.manychat,
         rateLinkInBioBps: t.rates.linkInBio,
         rateFbBioBps: t.rates.fbBio,
+        rateManychatGrowthBps: t.rates.growth,
         retainerCents: t.retainerCents,
         createdBy: actor.userId,
       })
@@ -192,6 +194,7 @@ export async function joinWithLink(viewer: Viewer, token: string): Promise<{ cam
       rateManychatBps: link.rateManychatBps,
       rateLinkInBioBps: link.rateLinkInBioBps,
       rateFbBioBps: link.rateFbBioBps,
+      rateManychatGrowthBps: link.rateManychatGrowthBps,
       retainerCents: link.retainerCents,
     };
     await tx

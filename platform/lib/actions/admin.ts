@@ -13,6 +13,7 @@ import * as links from '@/lib/server/invite-links';
 import * as records from '@/lib/server/records';
 import * as team from '@/lib/server/team';
 import * as apps from '@/lib/server/applications';
+import * as access from '@/lib/server/access';
 import { ActionError, requireActor } from '@/lib/server/viewer';
 import type { InviteLink } from '@/lib/types';
 import type { Answer, Fields } from './types';
@@ -136,6 +137,94 @@ export async function createCampaign(f: Fields): Promise<Answer> {
   });
 }
 
+/** Deactivate or reactivate someone's account (admins, brand users, creators). */
+export async function setUserActive(f: Fields): Promise<Answer> {
+  const schema = z.object({ user: uuid, active: z.enum(['true', 'false']).transform((x) => x === 'true') });
+  return runAction('setUserActive', schema, f, async (v) => {
+    await access.setUserActive(await requireActor('admin'), v.user, v.active);
+  });
+}
+
+/** Mark a creator inactive (they can't sign in; figures and statements stay) or active again. */
+export async function setCreatorActive(f: Fields): Promise<Answer> {
+  const schema = z.object({ creator: uuid, active: z.enum(['true', 'false']).transform((x) => x === 'true') });
+  return runAction('setCreatorActive', schema, f, async (v) => {
+    await access.setCreatorActive(await requireActor('admin'), v.creator, v.active);
+  });
+}
+
+/** Take a creator off a campaign: their links on it end, and no retainer from it from then. */
+export async function removeFromCampaign(f: Fields): Promise<Answer> {
+  const schema = z.object({ campaign: uuid, creator: uuid });
+  return runAction('removeFromCampaign', schema, f, async (v) => {
+    await access.removeFromCampaign(await requireActor('admin'), v.campaign, v.creator);
+  });
+}
+
+/** Rename a brand (name and its two-letter tile). */
+export async function updateBrand(f: Fields): Promise<Answer> {
+  const schema = z.object({
+    brand: uuid,
+    brand_name: text(120, 'Enter the brand’s name.'),
+    initials: z.string().trim().max(4).default(''),
+  });
+  return runAction('updateBrand', schema, f, async (v) => {
+    await records.updateBrand(await requireActor('admin'), v.brand, { name: v.brand_name, initials: v.initials });
+  });
+}
+
+/** Archive a brand, or restore an archived one. */
+export async function setBrandArchived(f: Fields): Promise<Answer> {
+  const schema = z.object({ brand: uuid, archived: z.enum(['true', 'false']).transform((x) => x === 'true') });
+  return runAction('setBrandArchived', schema, f, async (v) => {
+    await records.setBrandArchived(await requireActor('admin'), v.brand, v.archived);
+  });
+}
+
+/** Edit a campaign: name, product details and photo, dates, and the brief creators see. do's, don'ts and what to
+    post arrive one per line. */
+export async function updateCampaign(f: Fields): Promise<Answer> {
+  const multi = z.string().max(6000).default('');
+  const schema = z.object({
+    campaign: uuid,
+    campaign_name: text(120, 'Name the campaign.'),
+    product_name: z.string().trim().max(200).default(''),
+    product_line: z.string().trim().max(200).default(''),
+    amazon_product: z.string().trim().max(500).default(''),
+    image: z.string().trim().max(600).default(''),
+    starts: isoDate,
+    ends: z.union([isoDate, z.literal('')]).optional(),
+    brief: z.string().max(4000, 'Keep the brief under 4,000 characters.').default(''),
+    dos: multi,
+    donts: multi,
+    deliverables: multi,
+  });
+  return runAction('updateCampaign', schema, f, async (v) => {
+    const split = (t: string) => t.split(/\r?\n/);
+    await records.updateCampaign(await requireActor('admin'), v.campaign, {
+      name: v.campaign_name,
+      productName: v.product_name,
+      productLine: v.product_line,
+      product: v.amazon_product,
+      image: v.image,
+      startsOn: v.starts,
+      endsOn: v.ends || null,
+      brief: v.brief,
+      dos: split(v.dos),
+      donts: split(v.donts),
+      deliverables: split(v.deliverables),
+    });
+  });
+}
+
+/** End a campaign today, archive it, or reopen it. */
+export async function setCampaignState(f: Fields): Promise<Answer> {
+  const schema = z.object({ campaign: uuid, state: z.enum(['end', 'archive', 'reopen']) });
+  return runAction('setCampaignState', schema, f, async (v) => {
+    await records.setCampaignState(await requireActor('admin'), v.campaign, v.state);
+  });
+}
+
 /* ---- campaign invites ---- */
 export async function inviteCreators(f: Fields): Promise<Answer> {
   const schema = z.object({
@@ -146,6 +235,7 @@ export async function inviteCreators(f: Fields): Promise<Answer> {
     rate_manychat: percentBps,
     rate_link_in_bio: percentBps,
     rate_facebook_bio_button: percentBps,
+    rate_manychat_growth: percentBps.optional(),
     monthly_retainer: z.union([z.literal(''), dollarsCents]).optional(),
     message: z.string().trim().max(500, 'Keep the message under 500 characters.').optional(),
   });
@@ -153,7 +243,12 @@ export async function inviteCreators(f: Fields): Promise<Answer> {
     const retainer = typeof v.monthly_retainer === 'number' ? v.monthly_retainer : 0;
     if (retainer < 0) throw new ActionError('The retainer can’t be negative.');
     await inviteCreatorsToCampaign(await requireActor('admin'), v.campaign, v.creators, {
-      rates: { manychat: v.rate_manychat, linkInBio: v.rate_link_in_bio, fbBio: v.rate_facebook_bio_button },
+      rates: {
+        manychat: v.rate_manychat,
+        linkInBio: v.rate_link_in_bio,
+        fbBio: v.rate_facebook_bio_button,
+        growth: v.rate_manychat_growth ?? v.rate_manychat,
+      },
       retainerCents: retainer,
       message: v.message || null,
     });
@@ -170,6 +265,7 @@ export async function saveCommissionRule(f: Fields): Promise<Answer> {
     rate_manychat: percentBps,
     rate_link_in_bio: percentBps,
     rate_facebook_bio_button: percentBps,
+    rate_manychat_growth: percentBps.optional(),
     retainer: dollarsCents,
     effective_from: isoDate,
   });
@@ -185,8 +281,34 @@ export async function saveCommissionRule(f: Fields): Promise<Answer> {
       manychat: v.rate_manychat,
       linkInBio: v.rate_link_in_bio,
       fbBio: v.rate_facebook_bio_button,
+      growth: v.rate_manychat_growth ?? v.rate_manychat,
       retainerCents: v.retainer,
       effectiveFrom: v.effective_from,
+    });
+  });
+}
+
+/* ---- money settings ---- */
+export async function saveMoneySettings(f: Fields): Promise<Answer> {
+  const schema = z.object({
+    base: z.enum(['promoted', 'total'], 'Choose which sales commission is paid on.'),
+    lock_after_days: z.coerce
+      .number()
+      .int('Use a whole number of days.')
+      .min(0, 'Use 0 to 60 days.')
+      .max(60, 'Use 0 to 60 days.'),
+    timezone: z.string().trim().min(1, 'Choose a timezone.').max(64),
+  });
+  return runAction('saveMoneySettings', schema, f, async (v) => {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: v.timezone });
+    } catch {
+      throw new ActionError('Use a timezone like UTC or America/Los_Angeles.');
+    }
+    await platform.saveMoneySettings(await requireActor('admin'), {
+      base: v.base,
+      lockAfterDays: v.lock_after_days,
+      timezone: v.timezone,
     });
   });
 }
@@ -225,6 +347,8 @@ export async function saveDiscordSettings(f: Fields): Promise<Answer> {
     discord_webhook_url: z.string().trim().max(300).optional(),
     on_application: checkbox,
     on_step: checkbox,
+    /** absent (an older page): keep the saved choice */
+    on_sync_fail: z.union([checkbox, z.undefined()]).optional(),
   });
   return runAction('saveDiscordSettings', schema, f, async (v) => {
     // an untouched field holds the masked URL ("...••••"): keep the saved one
@@ -234,7 +358,20 @@ export async function saveDiscordSettings(f: Fields): Promise<Answer> {
       webhook,
       onApplication: v.on_application,
       onStep: v.on_step,
+      onSyncFail: f.on_sync_fail === undefined ? undefined : v.on_sync_fail,
     });
+  });
+}
+
+/** "Send a test event" to the subscription endpoint, now; answers what happened as a sentence. */
+export async function sendWebhookTest(
+  _f: Fields,
+): Promise<{ ok: true; message: string } | { ok: false; error: string }> {
+  return runAction('sendWebhookTest', z.object({}), {}, async () => {
+    const actor = await requireActor('admin');
+    await limit('webhook-test:' + actor.userId, 10, 10 * 60);
+    const { sendTestEvent } = await import('@/lib/server/webhooks');
+    return { message: await sendTestEvent() };
   });
 }
 
@@ -320,6 +457,7 @@ export async function createInviteLink(
     rate_manychat: percentBps,
     rate_link_in_bio: percentBps,
     rate_facebook_bio_button: percentBps,
+    rate_manychat_growth: percentBps.optional(),
     retainer: z.union([z.literal(''), dollarsCents]).optional(),
   });
   return runAction('createInviteLink', schema, f, async (v) => {
@@ -329,7 +467,12 @@ export async function createInviteLink(
       cap: v.cap,
       expiresAt: new Date(v.expires + 'T23:59:59Z'),
       template: v.template,
-      rates: { manychat: v.rate_manychat, linkInBio: v.rate_link_in_bio, fbBio: v.rate_facebook_bio_button },
+      rates: {
+        manychat: v.rate_manychat,
+        linkInBio: v.rate_link_in_bio,
+        fbBio: v.rate_facebook_bio_button,
+        growth: v.rate_manychat_growth ?? v.rate_manychat,
+      },
       retainerCents: retainer,
     });
     return { link };

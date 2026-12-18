@@ -11,7 +11,7 @@ import { addDays, daysBetween, isRealDay } from '@/lib/server/reports/periods';
 import { ApiError, decodeCursor, encodeCursor, pageParams, parseQuery, uuidParam } from './http';
 
 export const MAX_RANGE_DAYS = 400;
-const PLACEMENTS = ['manychat', 'link-in-bio', 'facebook-bio-button'] as const;
+const PLACEMENTS = ['manychat', 'manychat-growth', 'link-in-bio', 'facebook-bio-button'] as const;
 
 /** created_at as text with microseconds, so a cursor matches the row exactly */
 const TS = (col: SQL) => sql`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
@@ -164,7 +164,9 @@ const metricsQuery = z.object({
     .default('day'),
   campaign_id: uuidParam.optional(),
   creator_id: uuidParam.optional(),
-  placement: z.enum(PLACEMENTS, { error: 'must be manychat, link-in-bio or facebook-bio-button' }).optional(),
+  placement: z
+    .enum(PLACEMENTS, { error: 'must be manychat, manychat-growth, link-in-bio or facebook-bio-button' })
+    .optional(),
   limit: z.coerce
     .number({ error: 'must be a whole number from 1 to 500' })
     .int('must be a whole number from 1 to 500')

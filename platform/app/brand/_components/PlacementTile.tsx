@@ -7,7 +7,7 @@ import { count, moneyText, sum } from '@/lib/format';
 import type { Overview, View } from '@/lib/overview';
 import type { OverviewPlacement } from '@/lib/types';
 
-const ICON = { mc: 'i-chat', lib: 'i-bio', fb: 'i-tap' } as const;
+const ICON = { mc: 'i-chat', mcg: 'i-chart', lib: 'i-bio', fb: 'i-tap' } as const;
 const mid = (name: string) => (name === 'Link-in-bio' ? 'link-in-bio' : name);
 
 export function PlacementTile({ places, o, view }: { places: OverviewPlacement[]; o: Overview; view: View }) {

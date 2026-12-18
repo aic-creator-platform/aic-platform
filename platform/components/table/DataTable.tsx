@@ -6,6 +6,7 @@
    or anywhere on the row; on phones a wide table fades at the right edge while there is more to the side.
    Rows hide with the hidden attribute rather than leaving the DOM, so :last-child rules keep their rows. */
 import { ApplicationLinkButton } from '@/components/partials/ApplicationLinkButton';
+import { RowActionButton, type RowAction } from './RowAction';
 import {
   Fragment,
   useCallback,
@@ -39,6 +40,8 @@ export type DataTableProps = TableSpec & {
   copyInvite?: string;
   /** what the Id column holds: an application (Applications) or an invite (Users and roles) */
   copyInviteKind?: 'application' | 'invite';
+  /** buttons on each row that run a server action with the row's values (RowAction) */
+  rowActions?: RowAction[];
   data: TableData;
   /** creator name to their stock portrait (listFeaturedCreators) */
   portraits: Record<string, string>;
@@ -357,7 +360,7 @@ export function DataTable(props: DataTableProps) {
         {extra.head}
       </th>,
     );
-  if (spec.action || props.copyInvite)
+  if (spec.action || props.copyInvite || props.rowActions?.length)
     headCells.push(
       <th key="act" className="m-table__th -act" scope="col">
         <span className="sr-only">Actions</span>
@@ -424,7 +427,7 @@ export function DataTable(props: DataTableProps) {
         return (
           <span className="m-table__prod">
             <Img
-              src={photo.trim() + '.jpg'}
+              src={/^https:\/\//.test(photo.trim()) ? photo.trim() : photo.trim() + '.jpg'}
               className={'a-thumb m-table__thumb' + (key in spec.photocls ? ' ' + spec.photocls[key] : '')}
               alt=""
               sizes={props.thumbsizes || '44px'}
@@ -521,9 +524,36 @@ export function DataTable(props: DataTableProps) {
       <ApplicationLinkButton id={r[idAt]} name={r[cols[0].i]} kind={props.copyInviteKind} />
     ) : null;
   };
+  /* the row's own action buttons (rowActions), each only where its column matches */
+  const rowButtons = (r: string[]): ReactNode => {
+    const list = (props.rowActions ?? []).filter(
+      (x) => !x.when || x.when.values.includes((r[head.indexOf(x.when.col)] ?? '').trim()),
+    );
+    if (!list.length) return null;
+    return list.map((x) => (
+      <RowActionButton
+        key={x.label}
+        a={x}
+        who={r[cols[0].i] ?? ''}
+        values={Object.fromEntries(
+          Object.entries(x.fields).map(([k, c]) => [k, c.startsWith('=') ? c.slice(1) : (r[head.indexOf(c)] ?? '')]),
+        )}
+      />
+    ));
+  };
   const actionCell = (row: Row): ReactNode => {
     const a = spec.action;
     const r = row.values;
+    if (props.rowActions?.length) {
+      const own = rowButtons(r);
+      const copy = copyCell(r);
+      return own || copy ? (
+        <span className="m-table__acts">
+          {copy}
+          {own}
+        </span>
+      ) : null;
+    }
     if (!a) return copyCell(r);
     const show = !row.noAction && (a.col === null || a.values.includes(r[a.col].trim()));
     if (!show) return copyCell(r);
@@ -596,6 +626,9 @@ export function DataTable(props: DataTableProps) {
           </thead>
           <tbody>
             {ordered.map((row) => {
+              // a table that pages itself draws only the page in view (thousands of hidden rows slow the screen);
+              // filters, sorting, selection and CSV all work on the data, not the drawn rows
+              if (size > 0 && (!shown(row) || !inPage(row))) return null;
               const r = row.values;
               return (
                 <TableRow
@@ -646,7 +679,9 @@ export function DataTable(props: DataTableProps) {
                           {pill(row.extra)}
                         </td>
                       )}
-                      {(spec.action || props.copyInvite) && <td className="-act">{actionCell(row)}</td>}
+                      {(spec.action || props.copyInvite || props.rowActions?.length) && (
+                        <td className="-act">{actionCell(row)}</td>
+                      )}
                     </>
                   )}
                 </TableRow>

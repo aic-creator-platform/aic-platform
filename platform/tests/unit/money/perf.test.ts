@@ -40,6 +40,7 @@ describe.skipIf(!hasDb)('statement run at size', () => {
           rateManychatBps: 800 + i,
           rateLinkInBioBps: 600 + i,
           rateFbBioBps: 400 + i,
+          rateManychatGrowthBps: 800 + i,
         })),
       );
     // ten brands change their default on March 16
@@ -52,6 +53,7 @@ describe.skipIf(!hasDb)('statement run at size', () => {
           rateManychatBps: 1_000 + i,
           rateLinkInBioBps: 900 + i,
           rateFbBioBps: 0,
+          rateManychatGrowthBps: 1_000 + i,
         })),
       );
     // every other brand's campaign has its own rates
@@ -68,6 +70,7 @@ describe.skipIf(!hasDb)('statement run at size', () => {
           rateManychatBps: i % 2 ? 1_500 : null,
           rateLinkInBioBps: i % 2 ? 1_100 : null,
           rateFbBioBps: i % 2 ? 700 : null,
+          rateManychatGrowthBps: i % 2 ? 1_500 : null,
         })),
       )
       .returning({ id: s.campaigns.id });
@@ -82,6 +85,7 @@ describe.skipIf(!hasDb)('statement run at size', () => {
           rateManychatBps: 1_300 + i,
           rateLinkInBioBps: 500,
           rateFbBioBps: 900,
+          rateManychatGrowthBps: 1_300 + i,
         })),
       );
     const creators = (await db().execute(sql`
@@ -148,6 +152,7 @@ describe.skipIf(!hasDb)('statement run at size', () => {
       rateManychatBps: 1_200 + (i % 5),
       rateLinkInBioBps: 1_000,
       rateFbBioBps: i % 3 ? 800 : 0,
+      rateManychatGrowthBps: 1_200 + (i % 5),
       retainerCents: i < 200 ? 30_000 + i : 0,
     }));
     const retainerOnly = creators.slice(CREATORS).map((c, i) => ({
@@ -168,6 +173,7 @@ describe.skipIf(!hasDb)('statement run at size', () => {
         rateManychatBps: 2_000 + j,
         rateLinkInBioBps: 1_500,
         rateFbBioBps: 700,
+        rateManychatGrowthBps: 2_000 + j,
         retainerCents: j % 2 ? 0 : 7_500,
       };
     });

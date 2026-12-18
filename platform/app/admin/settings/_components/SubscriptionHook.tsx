@@ -10,7 +10,7 @@ import { DialogOpen, ModalDialog, useDialogs } from '@/components/ui/Dialogs';
 import { Icon } from '@/components/ui/Icon';
 import { SaveButton } from '@/components/ui/SaveButton';
 import { send } from '@/lib/actions';
-import { saveSubscriptionEndpoint } from '@/lib/actions/forms';
+import { saveSubscriptionEndpoint, sendWebhookTest } from '@/lib/actions/forms';
 import { rotateWebhookSecret, showWebhookSecret } from '@/lib/actions/webhooks';
 import { copyText } from '@/lib/client/files';
 
@@ -19,6 +19,7 @@ export function SubscriptionHook({ url }: { url: string }) {
   const toast = useToast();
   const [secret, setSecret] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
 
   async function show() {
     setBusy(true);
@@ -48,8 +49,20 @@ export function SubscriptionHook({ url }: { url: string }) {
             defaultValue={url}
           />
         </div>
-        {/* Pending from AIC: the confirmation line after "Send a test event"; the button joins Save once that line exists */}
         <div className="m-card__actions">
+          <button
+            type="button"
+            className="a-button -secondary"
+            disabled={testing}
+            onClick={async () => {
+              setTesting(true);
+              const a = await send(sendWebhookTest, {});
+              setTesting(false);
+              toast(a.ok ? a.message : a.error);
+            }}
+          >
+            {testing ? 'Sending…' : 'Send a test event'}
+          </button>
           <SaveButton
             className="a-button -primary"
             action={saveSubscriptionEndpoint}

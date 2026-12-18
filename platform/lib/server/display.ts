@@ -8,6 +8,7 @@ export const PLACEMENT_NAME: Record<PlacementKind, string> = {
   manychat: 'ManyChat',
   'link-in-bio': 'Link-in-bio',
   'facebook-bio-button': 'Facebook bio button',
+  'manychat-growth': 'ManyChat growth',
 };
 
 const asDate = (d: Date | string) => (typeof d === 'string' ? new Date(d.length === 10 ? d + 'T00:00:00Z' : d) : d);
@@ -49,17 +50,8 @@ export const placementNames = (ps: PlacementKind[]) => ps.map((p) => PLACEMENT_N
 
 /** Licensed stock product photos (docs/image-sources.md), for a campaign whose own product photo isn't uploaded yet,
     so no product slot is ever empty. The same campaign always gets the same photo. */
-const PRODUCT_PHOTOS = [
-  'products/product-amber-dropper.jpg',
-  'products/product-serum-gift-set.jpg',
-  'products/product-frosted-jar.jpg',
-  'products/product-capsule-bottle.jpg',
-  'products/product-black-jar.jpg',
-];
-
-export function productPhoto(key: string | null | undefined, seed: string): string {
-  if (key) return key;
-  let h = 0;
-  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return PRODUCT_PHOTOS[h % PRODUCT_PHOTOS.length];
+/** a campaign's product photo: its own (a file under /images, or an https image link pasted when editing the
+    campaign), or '' when it has none (screens then show a plain product tile, never a stock photo) */
+export function productPhoto(key: string | null | undefined, _campaignId?: string): string {
+  return key ?? '';
 }

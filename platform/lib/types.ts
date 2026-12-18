@@ -8,7 +8,11 @@
 /* ==== Entities ==== */
 
 export type Marketplace = 'amazon.com' | 'amazon.co.uk' | 'amazon.ca' | 'amazon.de' | string;
-export type PlacementKind = 'manychat' | 'link-in-bio' | 'facebook-bio-button';
+/** where a tracking link is used: the three a creator chooses, plus 'manychat-growth' (ManyChat growth tools), which
+    comes with 'manychat' */
+export type PlacementKind = 'manychat' | 'link-in-bio' | 'facebook-bio-button' | 'manychat-growth';
+/** the placements a creator chooses at onboarding or applying */
+export type ChosenPlacement = Exclude<PlacementKind, 'manychat-growth'>;
 export type AmazonAdsState = 'connected' | 'failed' | 'not-connected' | 'invite-sent';
 
 export interface Brand {
@@ -48,13 +52,15 @@ export interface Creator {
   accounts: SocialAccount[];
   placements: PlacementKind[];
   payoutEmail?: string;
+  /** how they're paid; bank details are arranged with the AIC team, never stored here */
+  payoutMethod?: 'paypal' | 'wise' | 'bank';
   /** a stock portrait under public/images/creators, until creators upload their own */
   photo?: string;
 }
 
 export interface Placement {
   id: PlacementKind;
-  name: 'ManyChat' | 'Link-in-bio' | 'Facebook bio button';
+  name: 'ManyChat' | 'Link-in-bio' | 'Facebook bio button' | 'ManyChat growth';
 }
 
 export interface CommissionRule {
@@ -169,8 +175,11 @@ export interface EarningsSeries {
   finalDays: number;
 }
 
+/** the overview's short key per placement (mcg: ManyChat growth) */
+export type PlaceKey = 'mc' | 'mcg' | 'lib' | 'fb';
+
 export interface OverviewPlacement {
-  id: 'mc' | 'lib' | 'fb';
+  id: PlaceKey;
   name: string;
   clicks: number;
   fin: number;
@@ -178,7 +187,7 @@ export interface OverviewPlacement {
   proj: number;
 }
 
-type PerPlace = { mc: number; lib: number; fb: number };
+type PerPlace = Record<PlaceKey, number>;
 
 export interface OverviewCreator {
   n: string;
@@ -188,7 +197,7 @@ export interface OverviewCreator {
   rep: PerPlace;
   proj: PerPlace;
   clk: PerPlace;
-  form: { all: number[]; mc: number[]; lib: number[]; fb: number[] };
+  form: Record<'all' | PlaceKey, number[]>;
 }
 
 /** Everything the brand overview redraws from: series per metric, placements, top creators. */
@@ -201,7 +210,10 @@ export interface BrandOverviewData {
   placements: OverviewPlacement[];
   creators: OverviewCreator[];
   /** last week's position for each of this week's positions, per placement chip */
-  lastWeek: Record<'all' | 'mc' | 'lib' | 'fb', number[]>;
+  lastWeek: Record<'all' | PlaceKey, number[]>;
+  /** the brand's campaigns for the filter, and the one shown (null: all of them) */
+  campaigns?: { slug: string; name: string }[];
+  campaign?: string | null;
   /** stand-in average order value, turns creator sales into purchases */
   aov: number;
   imageBase: string;
@@ -257,6 +269,7 @@ export interface CreatorSummary {
   initials: string;
   email: string;
   payoutEmail: string;
+  payoutMethod?: 'paypal' | 'wise' | 'bank';
   photo: string;
   status: Creator['status'];
   accounts: { platform: SocialAccount['platform']; handle: string; followers: string }[];
@@ -459,13 +472,13 @@ export interface StatementMonths {
 /** One creator's commission rule as the rules screen edits it (rates are percents of final sales). */
 export interface CommissionRuleView {
   creator: string;
-  rates: { mc: number; lib: number; fb: number };
+  rates: { mc: number; mcg: number; lib: number; fb: number };
   retainer: number;
 }
 
 /** Platform settings the admin edits: Discord alerts, white-label, subscription hooks. */
 export interface PlatformSettings {
-  discord: { webhookUrl: string; onApplication: boolean; onStep: boolean };
+  discord: { webhookUrl: string; onApplication: boolean; onStep: boolean; onSyncFail: boolean };
   whiteLabel: { productName: string; shortName: string; logoFile: string; main: string; accent: string };
   subscriptions: { endpointUrl: string };
 }
@@ -570,6 +583,8 @@ export interface SocialConnection {
 
 /** What a campaign asks of creators: product, dates, brief, rules, deliverables and files. */
 export interface CampaignBrief {
+  /** the campaign's database id (answering an invite from the campaign page) */
+  campaignId?: string;
   id: string;
   name: string;
   brand: string;

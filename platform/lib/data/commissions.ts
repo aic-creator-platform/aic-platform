@@ -9,6 +9,8 @@ import { requireActor } from '@/lib/server/viewer';
 
 export interface Rates {
   mc: number;
+  /** ManyChat growth */
+  mcg: number;
   lib: number;
   fb: number;
   /** monthly retainer, dollars */
@@ -63,9 +65,10 @@ export interface CommissionSetup {
   history: CommissionChange[];
 }
 
-type RuleRow = { mc: number; lib: number; fb: number; ret: number; effective_from: string };
-const ratesOf = (r: { mc: number; lib: number; fb: number; ret?: number }): Rates => ({
+type RuleRow = { mc: number; mcg: number; lib: number; fb: number; ret: number; effective_from: string };
+const ratesOf = (r: { mc: number; mcg: number; lib: number; fb: number; ret?: number }): Rates => ({
   mc: r.mc / 100,
+  mcg: r.mcg / 100,
   lib: r.lib / 100,
   fb: r.fb / 100,
   ret: (r.ret ?? 0) / 100,
@@ -85,24 +88,27 @@ export async function getCommissionSetup(): Promise<CommissionSetup> {
       where cc.status in ('active', 'invited') and cr.status <> 'inactive' and ca.status <> 'archived'`),
     d.execute(sql`
       select distinct on (r.brand_id) r.brand_id, b.name as brand, r.rate_manychat_bps as mc,
-        r.rate_link_in_bio_bps as lib, r.rate_fb_bio_bps as fb, r.retainer_cents as ret, r.effective_from
+        r.rate_manychat_growth_bps as mcg, r.rate_link_in_bio_bps as lib, r.rate_fb_bio_bps as fb,
+        r.retainer_cents as ret, r.effective_from
       from commission_rules r join brands b on b.id = r.brand_id
       where r.creator_id is null and r.campaign_id is null
       order by r.brand_id, r.effective_from desc`),
     d.execute(sql`
       select c.id as campaign_id, c.brand_id, b.name as brand, c.name as campaign, c.starts_on,
-        c.rate_manychat_bps, c.rate_link_in_bio_bps, c.rate_fb_bio_bps,
-        cr.rate_manychat_bps as rule_mc, cr.rate_link_in_bio_bps as rule_lib, cr.rate_fb_bio_bps as rule_fb,
-        cr.effective_from as rule_from
+        c.rate_manychat_bps, c.rate_manychat_growth_bps, c.rate_link_in_bio_bps, c.rate_fb_bio_bps,
+        cr.rate_manychat_bps as rule_mc, cr.rate_manychat_growth_bps as rule_mcg, cr.rate_link_in_bio_bps as rule_lib,
+        cr.rate_fb_bio_bps as rule_fb, cr.effective_from as rule_from
       from campaigns c join brands b on b.id = c.brand_id
+      -- the campaign's own default: a creator's rule on the campaign (an invite writes one) isn't it
       left join lateral (
-        select * from commission_rules r where r.campaign_id = c.id order by r.effective_from desc limit 1
+        select * from commission_rules r where r.campaign_id = c.id and r.creator_id is null
+        order by r.effective_from desc limit 1
       ) cr on true
       where c.status <> 'archived'`),
     d.execute(sql`
       select distinct on (r.creator_id, r.brand_id, r.campaign_id) r.creator_id, r.brand_id, r.campaign_id, cr.name,
-        r.rate_manychat_bps as mc, r.rate_link_in_bio_bps as lib, r.rate_fb_bio_bps as fb, r.retainer_cents as ret,
-        r.effective_from
+        r.rate_manychat_bps as mc, r.rate_manychat_growth_bps as mcg, r.rate_link_in_bio_bps as lib,
+        r.rate_fb_bio_bps as fb, r.retainer_cents as ret, r.effective_from
       from commission_rules r join creators cr on cr.id = r.creator_id
       where r.creator_id is not null
       order by r.creator_id, r.brand_id, r.campaign_id, r.effective_from desc`),
@@ -129,9 +135,11 @@ export async function getCommissionSetup(): Promise<CommissionSetup> {
     campaign: string;
     starts_on: string;
     rate_manychat_bps: number | null;
+    rate_manychat_growth_bps: number | null;
     rate_link_in_bio_bps: number | null;
     rate_fb_bio_bps: number | null;
     rule_mc: number | null;
+    rule_mcg: number | null;
     rule_lib: number | null;
     rule_fb: number | null;
     rule_from: string | null;
@@ -144,7 +152,7 @@ export async function getCommissionSetup(): Promise<CommissionSetup> {
         campaignId: c.campaign_id,
         brand: c.brand,
         campaign: c.campaign,
-        rates: ratesOf({ mc: c.rule_mc!, lib: c.rule_lib!, fb: c.rule_fb! }),
+        rates: ratesOf({ mc: c.rule_mc!, mcg: c.rule_mcg!, lib: c.rule_lib!, fb: c.rule_fb! }),
         effectiveFrom: longDate(c.rule_from),
       });
     else if (c.rate_manychat_bps !== null)
@@ -154,7 +162,12 @@ export async function getCommissionSetup(): Promise<CommissionSetup> {
         campaignId: c.campaign_id,
         brand: c.brand,
         campaign: c.campaign,
-        rates: ratesOf({ mc: c.rate_manychat_bps, lib: c.rate_link_in_bio_bps!, fb: c.rate_fb_bio_bps! }),
+        rates: ratesOf({
+          mc: c.rate_manychat_bps,
+          mcg: c.rate_manychat_growth_bps!,
+          lib: c.rate_link_in_bio_bps!,
+          fb: c.rate_fb_bio_bps!,
+        }),
         effectiveFrom: longDate(c.starts_on),
       });
   }

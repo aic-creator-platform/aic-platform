@@ -44,9 +44,10 @@ function BoardLegend() {
   );
 }
 
-export default async function Page() {
+export default async function Page({ searchParams }: { searchParams: Promise<{ campaign?: string | string[] }> }) {
   const brandId = await pageBrand('/brand');
-  const data = await getBrandOverview(brandId);
+  const asked = (await searchParams).campaign;
+  const data = await getBrandOverview(brandId, Array.isArray(asked) ? asked[0] : asked);
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>
       <div className="t-app t-brandOverview">

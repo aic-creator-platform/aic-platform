@@ -2,6 +2,7 @@
    campaign, with search), search in the middle (Ctrl K), then sync state, notifications and account. Under it one
    row of section tabs; a section with several pages adds a light row of sub tabs above the page. The sidebar and
    its drawer are gone, so the content takes the full width. */
+import { AppColours, AppWordmark } from './AppBrand';
 import { MeAvatar, MeName, MeSub } from '@/components/session/Me';
 import { Icon } from '@/components/ui/Icon';
 import { ROUTES } from '@/lib/routes';
@@ -29,7 +30,8 @@ export function AdminChrome({ search, chrome }: { search: SearchIndex; chrome: A
       </a>
       <AppTop>
         <div className="o-bar">
-          <Wordmark href={ROUTES.admin} className="o-bar__mark" full={false} />
+          <AppWordmark href={ROUTES.admin} className="o-bar__mark" />
+          <AppColours />
           <span className="o-bar__sep" aria-hidden="true" />
           <SpaceSwitcher
             initials="AB"

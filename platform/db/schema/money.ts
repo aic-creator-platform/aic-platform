@@ -15,7 +15,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { users } from './auth';
-import { brands, campaigns, creators, payoutMethodEnum, placementEnum, rateColumns } from './core';
+import { brands, campaigns, creators, payoutMethodEnum, placementEnum, rateColumns, ratesInRangeSql } from './core';
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
 
@@ -43,10 +43,7 @@ export const commissionRules = pgTable(
     unique('commission_rules_scope_uq').on(t.brandId, t.campaignId, t.creatorId, t.effectiveFrom).nullsNotDistinct(),
     index('commission_rules_campaign_idx').on(t.campaignId),
     index('commission_rules_creator_idx').on(t.creatorId, t.brandId),
-    check(
-      'commission_rules_rates_range',
-      sql`rate_manychat_bps between 0 and 10000 and rate_link_in_bio_bps between 0 and 10000 and rate_fb_bio_bps between 0 and 10000`,
-    ),
+    check('commission_rules_rates_range', ratesInRangeSql),
     check('commission_rules_retainer', sql`retainer_cents >= 0`),
     check('commission_rules_scope', sql`creator_id is null or brand_id is not null`),
     check('commission_rules_campaign_scope', sql`campaign_id is null or brand_id is not null`),

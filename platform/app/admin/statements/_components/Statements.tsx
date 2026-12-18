@@ -110,17 +110,6 @@ export function Statements({
       <p className="m-table__empty" hidden={!!shown}>
         Nothing matches these filters.
       </p>
-      <div className="m-pager" hidden={!shown}>
-        <span>{shown?.pager ?? ''}</span>
-        <span className="m-pager__btns">
-          <button className="a-button -secondary -sm" type="button" disabled>
-            Previous
-          </button>
-          <button className="a-button -secondary -sm" type="button" disabled>
-            Next
-          </button>
-        </span>
-      </div>
       <div className="m-notes2">
         <p className="u-note">
           Amazon Attribution reports purchases and sales but not returns, so record refunds here as adjustments. They

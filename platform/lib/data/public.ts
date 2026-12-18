@@ -2,6 +2,7 @@
 import { FEATURED } from './source';
 import { CLICKS, SALES, SALES_P, FINAL_DAYS } from './standins';
 import { dayNames } from '@/lib/format';
+import { shortDate } from '@/lib/range';
 import type { DailySeries, FeaturedCreator, HomeShowcase } from '@/lib/types';
 
 /** The Home proof strip: featured creators with their placement and brand. Returns stand-in data. */
@@ -15,9 +16,16 @@ export async function getDailySeries(_brandId: string): Promise<DailySeries> {
   return { days: dayNames(30), clicks: CLICKS, sales: SALES, salesProjected: SALES_P, finalDays: FINAL_DAYS };
 }
 
-/** The six weeks the Form column covers, oldest first (each "Week of" label). Returns stand-in data. */
-export async function getFormWeeks(): Promise<string[]> {
-  return ['Oct 26', 'Nov 2', 'Nov 9', 'Nov 16', 'Nov 23', 'Nov 30'];
+/** The six weeks the Form column covers, oldest first: each week's Monday ("Week of" label), the last one holding
+    yesterday. The same weeks the Form figures are worked out on (lib/data/brand.ts formWeekStarts), from today's
+    date (UTC), so the labels move with the calendar. */
+export async function getFormWeeks(today = new Date().toISOString().slice(0, 10)): Promise<string[]> {
+  const DAY = 86_400_000;
+  const at = (iso: string) => Date.parse(iso + 'T00:00:00Z');
+  const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+  const last = iso(at(today) - DAY);
+  const latest = iso(at(last) - ((new Date(at(last)).getUTCDay() + 6) % 7) * DAY);
+  return Array.from({ length: 6 }, (_x, k) => shortDate(iso(at(latest) + (k - 5) * 7 * DAY)));
 }
 
 /** The reporting period every signed-in screen shows: the 30 days ending yesterday, the latest 14 or so of them

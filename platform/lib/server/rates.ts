@@ -22,6 +22,7 @@ const asPct = (r: Readonly<Bps>): Rates => ({
   manychat: r.manychat / 100,
   'link-in-bio': r['link-in-bio'] / 100,
   'facebook-bio-button': r['facebook-bio-button'] / 100,
+  'manychat-growth': r['manychat-growth'] / 100,
 });
 
 async function bookFor(campaignId: string): Promise<{ book: RuleBook; brandId: string; today: string } | null> {

@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import { Img } from '@/components/media/Img';
 import { Icon } from '@/components/ui/Icon';
 import { StepButton, StepView, Steps } from '@/components/ui/Steps';
-import { ToastButton } from '@/components/ui/ToastButton';
 import { acceptInvite, joinCampaignByLink } from '@/lib/actions/forms';
 import { getCampaignInviteView, getInviteLinkView } from '@/lib/data/invites';
 import { Money } from '@/components/ui/Money';
@@ -19,7 +18,7 @@ export const metadata: Metadata = {
   robots: { index: false },
 };
 
-const ORDER: PlacementKind[] = ['manychat', 'link-in-bio', 'facebook-bio-button'];
+const ORDER: PlacementKind[] = ['manychat', 'manychat-growth', 'link-in-bio', 'facebook-bio-button'];
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ t?: string; l?: string }> }) {
   const q = await searchParams;
@@ -107,9 +106,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
                   </p>
                 </div>
                 <div className="m-inviteCard__acts">
-                  <ToastButton className="a-button -secondary" message="Invite saved. It stays on your Home screen.">
+                  {/* a signed-in creator finds the invite again on Home; anyone else goes back to the start */}
+                  <a className="a-button -secondary" href={mode === 'accept' ? '/creator' : '/'}>
                     Not now
-                  </ToastButton>
+                  </a>
                   {mode === 'accept' && (
                     <StepButton
                       className="a-button -primary"

@@ -1,9 +1,10 @@
+import { setCreatorActive } from '@/lib/actions/forms';
 import type { Metadata } from 'next';
 import { DialogInviteCreators } from '@/components/partials/DialogInviteCreators';
 import { QuietTable } from '@/components/table/QuietTable';
 import { adminCreatorSheet } from '@/components/table/sheets';
 import { ExportCsvButton, TableBox, TableSearch, TableSelect } from '@/components/table/TableBox';
-import { ViewChip, ViewPagerText, ViewPanel, Views } from '@/components/table/Views';
+import { ViewChip, ViewPanel, Views } from '@/components/table/Views';
 import { DialogOpen, Dialogs } from '@/components/ui/Dialogs';
 import { Icon } from '@/components/ui/Icon';
 import { CreatorsBulk } from './_components/CreatorsBulk';
@@ -54,12 +55,37 @@ export default async function Page() {
     head: [...creators.head, 'Connection'],
     rows: creators.rows.map((r) => [...r, expired.includes(r[hi]) ? 'Connection expired' : 'Connected']),
   };
+  // Active: the signed-up creators who are active (All also holds the inactive ones)
+  const sti = creatorsConn.head.indexOf('Status');
+  const activeConn = { ...creatorsConn, rows: creatorsConn.rows.filter((r) => r[sti] === 'Active') };
   const views: [string, string, number][] = [
-    ['All', 'cr-all', counts.all],
-    ['Active', 'cr-all', counts.active],
+    ['All', 'cr-all', creators.rows.length],
+    ['Active', 'cr-active', activeConn.rows.length],
     ['Invited', 'cr-invited', counts.invited],
     ['Applied', 'cr-applied', counts.applied],
   ];
+  const creatorActions = [
+    {
+      label: 'Deactivate',
+      when: { col: 'Status', values: ['Active'] },
+      action: setCreatorActive,
+      fields: { creator: 'Id', active: '=false' },
+      confirm: 'They can’t sign in; their figures and statements stay.',
+      done: 'Marked inactive.',
+      danger: true,
+    },
+    {
+      label: 'Reactivate',
+      when: { col: 'Status', values: ['Inactive'] },
+      action: setCreatorActive,
+      fields: { creator: 'Id', active: '=true' },
+      done: 'Active again.',
+    },
+  ];
+  const creatorCols =
+    'Creator:person|Brands:text|Campaigns:text|Placements:places|Clicks:num|Final sales:money|' +
+    earned +
+    ':settle|Status:pill';
   const selects: [string, string[]][] = [
     ['Brand', options(brands, 'Brand')],
     ['Campaign', campaignNames],
@@ -71,7 +97,7 @@ export default async function Page() {
       <Dialogs ids={['invite-creators']}>
         <div className="t-app t-adminCreators">
           <TableBox creatorParam="search">
-            <Views chip="All" table="cr-all" pager={pageLabel(counts.all)}>
+            <Views chip="All" table="cr-all" pager={pageLabel(creators.rows.length)}>
               <div className="o-appCol">
                 <div className="o-pageHead">
                   <h1 className="u-title">Creators</h1>
@@ -121,11 +147,25 @@ export default async function Page() {
                     avatar="portrait"
                     empty="No creators match that search."
                     links={links}
-                    cols={
-                      'Creator:person|Brands:text|Campaigns:text|Placements:places|Clicks:num|Final sales:money|' +
-                      earned +
-                      ':settle|Status:pill'
-                    }
+                    cols={creatorCols}
+                    pageSize={20}
+                    rowActions={creatorActions}
+                  />
+                </ViewPanel>
+                <ViewPanel id="cr-active">
+                  <QuietTable
+                    data={activeConn}
+                    label="Active creators"
+                    rowid="Handle"
+                    select
+                    sheet={activeSheet}
+                    sub="Handle"
+                    avatar="portrait"
+                    empty="No active creators match that search."
+                    links={links}
+                    cols={creatorCols}
+                    pageSize={20}
+                    rowActions={creatorActions}
                   />
                 </ViewPanel>
                 <ViewPanel id="cr-invited">
@@ -137,12 +177,12 @@ export default async function Page() {
                     avatar="portrait"
                     empty="No creators match that search."
                     cols="Creator:person|Email:meta|Brands:text|Campaigns:text"
+                    pageSize={20}
                   />
                 </ViewPanel>
                 <ViewPanel id="cr-applied">
                   <QuietTable
                     data={applications}
-                    rows="1-6"
                     label="Applied creators"
                     sheet={appliedSheet}
                     sub="Handle"
@@ -150,24 +190,15 @@ export default async function Page() {
                     empty="No creators match that search."
                     links={appLinks}
                     cols="Creator:person|Social accounts:text|Placements:places|Applied:meta"
+                    pageSize={20}
                   />
                 </ViewPanel>
-                <div className="m-pager">
-                  <ViewPagerText />
-                  <span className="m-pager__btns">
-                    <button className="a-button -secondary -sm" type="button" disabled>
-                      Previous
-                    </button>
-                    <button className="a-button -secondary -sm" type="button" disabled>
-                      Next
-                    </button>
-                  </span>
-                </div>
                 <CreatorsBulk />
               </div>
             </Views>
+            {/* inside the table box, so creators ticked in the table come pre-picked */}
+            <DialogInviteCreators />
           </TableBox>
-          <DialogInviteCreators />
         </div>
       </Dialogs>
     </main>

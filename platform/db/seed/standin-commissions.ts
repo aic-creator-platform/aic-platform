@@ -399,11 +399,11 @@ export async function getCommissionSetup(): Promise<CommissionSetup> {
 
 async function listCommissionRules(): Promise<CommissionRuleView[]> {
   return [
-    { creator: 'Imani Brooks', rates: { mc: 12, lib: 10, fb: 8 }, retainer: 500 },
-    { creator: 'Marcus Webb', rates: { mc: 10, lib: 12, fb: 6 }, retainer: 250 },
-    { creator: 'Rafe Donnelly', rates: { mc: 10, lib: 10, fb: 10 }, retainer: 400 },
-    { creator: 'Sadie Quinn', rates: { mc: 12, lib: 8, fb: 10 }, retainer: 0 },
-    { creator: 'Sam Whitlock', rates: { mc: 8, lib: 10, fb: 8 }, retainer: 250 },
-    { creator: 'Theo Lindqvist', rates: { mc: 10, lib: 8, fb: 8 }, retainer: 0 },
+    { creator: 'Imani Brooks', rates: { mc: 12, mcg: 12, lib: 10, fb: 8 }, retainer: 500 },
+    { creator: 'Marcus Webb', rates: { mc: 10, mcg: 10, lib: 12, fb: 6 }, retainer: 250 },
+    { creator: 'Rafe Donnelly', rates: { mc: 10, mcg: 10, lib: 10, fb: 10 }, retainer: 400 },
+    { creator: 'Sadie Quinn', rates: { mc: 12, mcg: 12, lib: 8, fb: 10 }, retainer: 0 },
+    { creator: 'Sam Whitlock', rates: { mc: 8, mcg: 8, lib: 10, fb: 8 }, retainer: 250 },
+    { creator: 'Theo Lindqvist', rates: { mc: 10, mcg: 10, lib: 8, fb: 8 }, retainer: 0 },
   ];
 }

@@ -1,3 +1,4 @@
+import { removeTeammate } from '@/lib/actions/forms';
 import type { Metadata } from 'next';
 import { DialogRevoke } from '@/components/partials/DialogRevoke';
 import { ApiKeys } from '@/components/partials/ApiKeys';
@@ -139,6 +140,17 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
                       label={brand.name + ' team'}
                       avatar="initials"
                       cols="Name:person|Email:meta|Last active:meta"
+                      rowActions={[
+                        {
+                          label: 'Remove',
+                          when: { col: 'Role', values: ['Member'] },
+                          action: removeTeammate,
+                          fields: { user: 'Id', brand_id: 'Brand id' },
+                          confirm: 'They lose access to this brand.',
+                          done: 'Removed from the team.',
+                          danger: true,
+                        },
+                      ]}
                     />
                   </div>
                   <div className="m-card__actions">
@@ -147,7 +159,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
                       Invite a teammate
                     </DialogOpen>
                   </div>
-                  <p className="u-note m-team__foot">To remove someone, contact the AIC team.</p>
+                  <p className="u-note m-team__foot">
+                    The brand&apos;s owner can remove a teammate. Anyone else: ask the owner or the AIC team.
+                  </p>
                 </TabPanel>
                 <TabPanel className="o-settings__panel" id="sp-act" tab="activity" tabIndex={0}>
                   <p className="o-settings__body -first">

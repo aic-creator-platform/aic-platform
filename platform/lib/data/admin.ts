@@ -145,7 +145,7 @@ const ADS_STATE: Record<string, string> = {
 
 /** Every brand with its marketplace, Amazon Ads state, campaigns, creators, final sales over the last 30 days (days
     whose 14-day window has closed) and last sync. Admins only. Hidden: Id, Slug. */
-export async function listBrands(): Promise<TableData> {
+export async function listBrands(archived = false): Promise<TableData> {
   await requireActor('admin');
   const rows = (await db().execute(sql`
     select b.id, b.slug, b.name, b.marketplace,
@@ -160,7 +160,7 @@ export async function listBrands(): Promise<TableData> {
         where m.brand_id = b.id and m.day between current_date - 30 and current_date - 15) as final_30
     from brands b
     left join amazon_connections ac on ac.brand_id = b.id
-    where b.archived_at is null
+    where ${archived ? sql`b.archived_at is not null` : sql`b.archived_at is null`}
     order by b.name`)) as unknown as {
     id: string;
     slug: string;
@@ -200,10 +200,45 @@ export async function listBrands(): Promise<TableData> {
 }
 
 /** One brand's id by its slug (or id), for the brand detail page. Admins only; null when there is none. */
-export async function findBrandRef(ref: string): Promise<{ id: string; slug: string; name: string } | null> {
+/** The Amazon CSV import's choices for a brand: each open campaign and the creators on it (active or invited). */
+export async function getCsvImportChoices(
+  brandId: string,
+): Promise<{ id: string; name: string; creators: { id: string; name: string }[] }[]> {
   await requireActor('admin');
-  const [b] = await rowsOf<{ id: string; slug: string; name: string }>(sql`
-    select id, slug, name from brands
+  const rows = await rowsOf<{
+    campaign_id: string;
+    campaign: string;
+    creator_id: string | null;
+    creator: string | null;
+  }>(sql`
+    select ca.id as campaign_id, ca.name as campaign, cr.id as creator_id, cr.name as creator
+    from campaigns ca
+    left join campaign_creators cc on cc.campaign_id = ca.id and cc.status in ('active', 'invited')
+    left join creators cr on cr.id = cc.creator_id
+    where ca.brand_id = ${brandId}::uuid and ca.status <> 'archived'
+    order by ca.name, cr.name`);
+  const out = new Map<string, { id: string; name: string; creators: { id: string; name: string }[] }>();
+  for (const r of rows) {
+    const c = out.get(r.campaign_id) ?? { id: r.campaign_id, name: r.campaign, creators: [] };
+    if (r.creator_id && r.creator) c.creators.push({ id: r.creator_id, name: r.creator });
+    out.set(r.campaign_id, c);
+  }
+  return [...out.values()];
+}
+
+/** how many brands are archived (the Brands screen's link to them) */
+export async function countArchivedBrands(): Promise<number> {
+  await requireActor('admin');
+  const [r] = await rowsOf<{ n: number }>(sql`select count(*)::int as n from brands where archived_at is not null`);
+  return num(r?.n);
+}
+
+export async function findBrandRef(
+  ref: string,
+): Promise<{ id: string; slug: string; name: string; initials: string; archived: boolean } | null> {
+  await requireActor('admin');
+  const [b] = await rowsOf<{ id: string; slug: string; name: string; initials: string; archived: boolean }>(sql`
+    select id, slug, name, initials, archived_at is not null as archived from brands
     where ${isId(ref) ? sql`id = ${ref}::uuid or slug = ${ref}` : sql`slug = ${ref}`}
     limit 1`);
   return b ?? null;
@@ -255,7 +290,7 @@ export async function listCreators(view: 'all' | 'invited' | 'applied' = 'all'):
         or exists (select 1 from campaign_creators cc where cc.creator_id = cr.id and cc.status = 'invited')
           and not exists (select 1 from campaign_creators cc where cc.creator_id = cr.id and cc.status = 'active')
       order by cr.name
-      limit 2000`);
+      limit 10000`);
     return {
       head: ['Creator', 'Handle', 'Email', 'Brands', 'Campaigns', 'Id', 'Slug'],
       rows: rows.map((r) => [
@@ -308,7 +343,7 @@ export async function listCreators(view: 'all' | 'invited' | 'applied' = 'all'):
     left join s on s.creator_id = cr.id
     where cr.status in ('active', 'inactive')
     order by coalesce(s.earned, 0) desc, coalesce(m.final_sales, 0) desc, cr.name
-    limit 2000`);
+    limit 10000`);
   return {
     head: [
       '#',
@@ -601,7 +636,93 @@ export async function listAllCampaigns(): Promise<TableData> {
   };
 }
 
-/** Tracking links across brands, newest first (the first 500), with 30-day clicks, purchases and final sales.
+/** One campaign for its admin page: everything the edit form holds, its brand, state, and counts. Admins only. */
+export interface AdminCampaign {
+  id: string;
+  slug: string;
+  name: string;
+  brand: string;
+  brandSlug: string;
+  productName: string;
+  productLine: string;
+  productAsin: string;
+  productUrl: string;
+  image: string;
+  startsOn: string;
+  endsOn: string;
+  brief: string;
+  dos: string[];
+  donts: string[];
+  deliverables: string[];
+  status: 'draft' | 'active' | 'archived';
+  /** Live, Scheduled, Ended, Draft or Archived */
+  state: string;
+  creators: number;
+  invited: number;
+  links: number;
+}
+
+export async function getAdminCampaign(id: string): Promise<AdminCampaign | null> {
+  await requireActor('admin');
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const c = await clock();
+  const [r] = await rowsOf<{
+    id: string;
+    slug: string;
+    name: string;
+    brand: string;
+    brand_slug: string;
+    product_name: string;
+    product_line: string | null;
+    product_asin: string | null;
+    product_url: string | null;
+    product_image_key: string | null;
+    starts_on: string;
+    ends_on: string | null;
+    brief: string;
+    dos: string[];
+    donts: string[];
+    deliverables: string[];
+    status: 'draft' | 'active' | 'archived';
+    creators: number;
+    invited: number;
+    links: number;
+  }>(sql`
+    select ca.id, ca.slug, ca.name, b.name as brand, b.slug as brand_slug, ca.product_name, ca.product_line,
+      ca.product_asin, ca.product_url, ca.product_image_key, ca.starts_on::text, ca.ends_on::text, ca.brief, ca.dos,
+      ca.donts, ca.deliverables, ca.status,
+      (select count(*)::int from campaign_creators cc where cc.campaign_id = ca.id and cc.status = 'active') as creators,
+      (select count(*)::int from campaign_creators cc where cc.campaign_id = ca.id and cc.status = 'invited') as invited,
+      (select count(*)::int from tracking_links l where l.campaign_id = ca.id) as links
+    from campaigns ca join brands b on b.id = ca.brand_id
+    where ca.id = ${id}::uuid`);
+  if (!r) return null;
+  return {
+    id: r.id,
+    slug: r.slug,
+    name: r.name,
+    brand: r.brand,
+    brandSlug: r.brand_slug,
+    productName: r.product_name,
+    productLine: r.product_line ?? '',
+    productAsin: r.product_asin ?? '',
+    productUrl: r.product_url ?? '',
+    image: r.product_image_key && /^https:\/\//.test(r.product_image_key) ? r.product_image_key : '',
+    startsOn: r.starts_on,
+    endsOn: r.ends_on ?? '',
+    brief: r.brief,
+    dos: r.dos,
+    donts: r.donts,
+    deliverables: r.deliverables,
+    status: r.status,
+    state: r.status === 'archived' ? 'Archived' : campaignState(r.status, r.starts_on, r.ends_on, c.today),
+    creators: num(r.creators),
+    invited: num(r.invited),
+    links: num(r.links),
+  };
+}
+
+/** Tracking links across brands, newest first (up to 10,000 live links), with 30-day clicks, purchases and final sales.
     Admins only. Hidden: Id, Creator slug. */
 export async function listAllTrackingLinks(): Promise<TableData> {
   await requireActor('admin');
@@ -621,7 +742,7 @@ export async function listAllTrackingLinks(): Promise<TableData> {
   }>(sql`
     with recent as (
       select l.id, l.url, l.creator_id, l.brand_id, l.campaign_id, l.placement, l.created_at
-      from tracking_links l where l.ended_at is null order by l.created_at desc, l.id limit 500
+      from tracking_links l where l.ended_at is null order by l.created_at desc, l.id limit 10000
     ), m as (
       select d.link_id, sum(d.clicks)::int as clicks, sum(d.purchases)::int as purchases,
         coalesce(sum(d.sales_cents) filter (where d.day <= ${c.lastFinal}::date), 0)::text as final_sales
@@ -804,35 +925,30 @@ export async function listReconciliation(): Promise<TableData> {
 
 /** Weekly and monthly email reports by brand: both go to every brand with a report recipient. Admins only.
     Hidden: Id, Slug. */
-export async function listReportSettings(): Promise<TableData> {
+/** Each brand's report emails: whether the weekly and monthly reports are on, and how many people get them. */
+export async function listReportSettings(): Promise<
+  { id: string; slug: string; name: string; weekly: boolean; monthly: boolean; recipients: number }[]
+> {
   await requireActor('admin');
-  const rows = await rowsOf<{ id: string; slug: string; name: string; recipients: number }>(sql`
-    select b.id, b.slug, b.name, (select count(*)::int from report_recipients r where r.brand_id = b.id) as recipients
+  return rowsOf<{ id: string; slug: string; name: string; weekly: boolean; monthly: boolean; recipients: number }>(sql`
+    select b.id, b.slug, b.name, b.weekly_report as weekly, b.monthly_report as monthly,
+      (select count(*)::int from report_recipients r where r.brand_id = b.id) as recipients
     from brands b where b.archived_at is null order by b.name`);
-  return {
-    head: ['Brand', 'Weekly', 'Monthly', 'Recipients', 'Id', 'Slug'],
-    rows: rows.map((r) => [
-      r.name,
-      r.recipients ? 'On' : 'Off',
-      r.recipients ? 'On' : 'Off',
-      plural(r.recipients, 'recipient'),
-      r.id,
-      r.slug,
-    ]),
-  };
 }
 
 /* per-day sales and clicks across brands, with each day's creator earnings: its sales times its month's effective
    commission rate on the statements (commission over sales base), so the trend agrees with the statements */
-async function dailyTotals(from: string, to: string) {
+async function dailyTotals(from: string, to: string, brandId: string | null = null) {
+  const brand = (col: SQL) => (brandId ? sql`and ${col} = ${brandId}::uuid` : sql``);
   return rowsOf<{ day: string; sales: string; clicks: number; earned: string }>(sql`
     with r as (
       select to_char(month, 'YYYY-MM') as m,
         case when sum(sales_base_cents) > 0 then sum(commission_cents)::numeric / sum(sales_base_cents) else 0 end as rate
-      from statements group by month
+      from statements where true ${brand(sql`brand_id`)} group by month
     ), d as (
       select m.day, sum(m.sales_cents) as sales, sum(m.clicks)::int as clicks
-      from all_daily_metrics m where m.day between ${from}::date and ${to}::date group by m.day
+      from all_daily_metrics m where m.day between ${from}::date and ${to}::date ${brand(sql`m.brand_id`)}
+      group by m.day
     )
     select d.day::text as day, d.sales::text as sales, d.clicks, round(d.sales * coalesce(r.rate, 0))::text as earned
     from d left join r on r.m = to_char(d.day, 'YYYY-MM')
@@ -840,8 +956,8 @@ async function dailyTotals(from: string, to: string) {
 }
 
 /** Sales, clicks and creator earnings, weekly (the last 12 full weeks, Monday to Sunday) or monthly (the last 5
-    months), across brands. A period is Final once every day in it is. Admins only. */
-export async function getTrends(per: 'weekly' | 'monthly'): Promise<TableData> {
+    months), across brands or for one (`brandId`). A period is Final once every day in it is. Admins only. */
+export async function getTrends(per: 'weekly' | 'monthly', brandId: string | null = null): Promise<TableData> {
   await requireActor('admin');
   const c = await clock();
   if (per === 'weekly') {
@@ -849,7 +965,7 @@ export async function getTrends(per: 'weekly' | 'monthly'): Promise<TableData> {
     const dow = new Date(c.today + 'T00:00:00Z').getUTCDay();
     const lastSunday = addDays(c.today, -(dow === 0 ? 7 : dow));
     const from = addDays(lastSunday, -83);
-    const days = await dailyTotals(from, lastSunday);
+    const days = await dailyTotals(from, lastSunday, brandId);
     const rows: string[][] = [];
     for (let w = 0; w < 12; w++) {
       const start = addDays(from, w * 7);
@@ -868,10 +984,10 @@ export async function getTrends(per: 'weekly' | 'monthly'): Promise<TableData> {
   const months = [4, 3, 2, 1, 0].map((k) => shiftMonth(monthOf(c.today), -k));
   const from = parseMonth(months[0]).first;
   const [days, earned] = await Promise.all([
-    dailyTotals(from, c.to),
+    dailyTotals(from, c.to, brandId),
     rowsOf<{ m: string; total: string }>(sql`
       select to_char(month, 'YYYY-MM') as m, sum(total_cents)::text as total from statements
-      where month >= ${from}::date group by month`),
+      where month >= ${from}::date ${brandId ? sql`and brand_id = ${brandId}::uuid` : sql``} group by month`),
   ]);
   return {
     head: ['Month', 'Sales', 'Clicks', 'Creator earnings', 'Style'],
@@ -1171,7 +1287,7 @@ export async function getInviteDraft(campaignRef: string): Promise<InviteDraft> 
     campaignId: chosen?.id,
     campaign: chosen?.name ?? 'No open campaigns',
     endsOn: chosen?.endsOn ?? '',
-    rates: chosen?.rates ?? { manychat: 10, 'link-in-bio': 8, 'facebook-bio-button': 6 },
+    rates: chosen?.rates ?? { manychat: 10, 'manychat-growth': 10, 'link-in-bio': 8, 'facebook-bio-button': 6 },
     campaigns: withRates,
     candidates: people.map((p) => ({
       id: p.id,
@@ -1311,12 +1427,14 @@ async function rulesFor(
     creator_id: string;
     creator: string;
     mc: number;
+    mcg: number;
     lib: number;
     fb: number;
     retainer: number;
   }>(sql`
     select distinct on (r.creator_id, r.brand_id, r.campaign_id) r.creator_id, cr.name as creator,
-      r.rate_manychat_bps as mc, r.rate_link_in_bio_bps as lib, r.rate_fb_bio_bps as fb, r.retainer_cents as retainer
+      r.rate_manychat_bps as mc, r.rate_manychat_growth_bps as mcg, r.rate_link_in_bio_bps as lib,
+      r.rate_fb_bio_bps as fb, r.retainer_cents as retainer
     from commission_rules r join creators cr on cr.id = r.creator_id
     where r.creator_id is not null and r.effective_from <= ${today}::date
       ${creatorId ? sql`and r.creator_id = ${creatorId}::uuid` : sql``}
@@ -1324,7 +1442,7 @@ async function rulesFor(
   return rows.map((r) => ({
     creatorId: r.creator_id,
     creator: r.creator,
-    rates: { mc: num(r.mc) / 100, lib: num(r.lib) / 100, fb: num(r.fb) / 100 },
+    rates: { mc: num(r.mc) / 100, mcg: num(r.mcg) / 100, lib: num(r.lib) / 100, fb: num(r.fb) / 100 },
     retainer: num(r.retainer) / 100,
   }));
 }
@@ -1495,6 +1613,7 @@ export async function getPlatformSettings(): Promise<PlatformSettings> {
       webhookUrl: hook ? maskWebhook(hook) : '',
       onApplication: discord.onApplication,
       onStep: discord.onStep,
+      onSyncFail: discord.onSyncFail,
     },
     whiteLabel,
     subscriptions: { endpointUrl: subs.endpointUrl },
@@ -1505,7 +1624,7 @@ export async function getPlatformSettings(): Promise<PlatformSettings> {
     connected brand). `publishers` is [] when no brand has connected yet, null when Amazon didn't answer. Creator
     links are only made for a placement once its publisher is chosen. Admins only. */
 export async function getAmazonPublisherSettings(): Promise<{
-  chosen: Record<'manychat' | 'link-in-bio' | 'facebook-bio-button', string>;
+  chosen: Record<PlacementKind, string>;
   publishers: { id: string; name: string }[] | null;
 }> {
   await requireActor('admin');

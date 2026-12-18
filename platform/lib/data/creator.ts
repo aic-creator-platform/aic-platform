@@ -63,7 +63,12 @@ import type {
 
 /* ==== Who: the creator a screen asks about ==== */
 
-export const CREATOR_PLACE_ORDER: PlacementKind[] = ['manychat', 'link-in-bio', 'facebook-bio-button'];
+export const CREATOR_PLACE_ORDER: PlacementKind[] = [
+  'manychat',
+  'manychat-growth',
+  'link-in-bio',
+  'facebook-bio-button',
+];
 
 const PAYOUT_NAME: Record<'paypal' | 'bank' | 'wise', string> = {
   paypal: 'PayPal',
@@ -460,6 +465,7 @@ export function creatorPercentRates(
     manychat: r.manychat / 100,
     'link-in-bio': r['link-in-bio'] / 100,
     'facebook-bio-button': r['facebook-bio-button'] / 100,
+    'manychat-growth': r['manychat-growth'] / 100,
   };
 }
 
@@ -535,6 +541,7 @@ export async function getCreator(creatorId: string): Promise<CreatorSummary> {
     initials: initialsOf(c.name),
     email: c.email,
     payoutEmail: c.payoutEmail ?? '',
+    payoutMethod: c.payoutMethod ?? 'paypal',
     photo: c.photoKey ?? '',
     status: c.status === 'inactive' ? 'active' : c.status,
     accounts: c.slug === STANDIN.creatorId ? EXAMPLE_CREATOR.accounts : [],
@@ -659,7 +666,7 @@ export async function listCreatorInvites(creatorId: string): Promise<CampaignInv
       forName: c.name,
       forHandle: c.handle ?? '',
       rates: await creatorCampaignRates(c.id, e.campaignId),
-      links: { manychat: '', 'link-in-bio': '', 'facebook-bio-button': '' },
+      links: { manychat: '', 'link-in-bio': '', 'facebook-bio-button': '', 'manychat-growth': '' },
     });
   }
   return out;

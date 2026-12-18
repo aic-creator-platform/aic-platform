@@ -29,10 +29,10 @@ export default async function Page() {
   await requireArea('admin');
   const [all, brands] = await Promise.all([listAllCampaigns(), listBrands()]);
   const counts = countBy(all, 'Status');
-  /* each campaign links to its brand's page, on the Campaigns tab */
+  /* each campaign links to its own page: details, brief, state, creators and links */
   const ci = all.head.indexOf('Campaign');
-  const bi = all.head.indexOf('Brand slug');
-  const links = all.rows.map((r) => r[ci] + '>' + ROUTES.adminBrands + '/' + r[bi] + '#campaigns').join(';');
+  const ii = all.head.indexOf('Id');
+  const links = all.rows.map((r) => r[ci] + '>' + ROUTES.adminCampaigns + '/' + r[ii]).join(';');
   const firstBrand = options(brands, 'Brand')[0] ?? '';
   return (
     <main className="o-appMain" id="main" tabIndex={-1}>

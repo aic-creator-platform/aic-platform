@@ -11,6 +11,7 @@ import { PLACEMENT_ICON, PLACEMENT_NAME } from '@/lib/placements';
 import { ROUTES } from '@/lib/routes';
 import type { PlacementKind } from '@/lib/types';
 import { requireArea } from '@/lib/server/viewer';
+import { AnswerInvite } from './_components/AnswerInvite';
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const v = await requireArea('creator');
@@ -22,7 +23,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   };
 }
 
-const ORDER: PlacementKind[] = ['manychat', 'link-in-bio', 'facebook-bio-button'];
+const ORDER: PlacementKind[] = ['manychat', 'manychat-growth', 'link-in-bio', 'facebook-bio-button'];
 const STATUS = { live: ['Live', '-final'], invited: ['Invite', '-confirmed'], ended: ['Ended', '-neutral'] } as const;
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
@@ -69,9 +70,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 </div>
                 {c.waiting && <p className="m-campNote">{c.waiting}</p>}
                 {c.status === 'invited' ? (
-                  <p className="m-campNote">
-                    Accept the invite from the email we sent you, and a link for each placement is made for you.
-                  </p>
+                  <>
+                    <p className="m-campNote">Accept the invite and a link for each placement is made for you.</p>
+                    {c.campaignId && <AnswerInvite campaignId={c.campaignId} campaign={c.name} />}
+                  </>
                 ) : (
                   <ul className="m-linkSheet__list -page">
                     {c.links.map((l) => (

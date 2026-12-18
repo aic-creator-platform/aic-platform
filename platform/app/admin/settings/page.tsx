@@ -22,7 +22,10 @@ import { CreateKeyDialog } from '@/components/partials/CreateKeyDialog';
 import { AmazonPublishers } from './_components/AmazonPublishers';
 import { DiscordSettings } from './_components/DiscordSettings';
 import { WhiteLabel } from './_components/WhiteLabel';
+import { MoneySettings } from './_components/MoneySettings';
+import { getMoneySettings } from '@/lib/server/money/config';
 import { requireArea } from '@/lib/server/viewer';
+import { env } from '@/lib/server/env';
 import { ThemedMark } from '@/components/chrome/ChromeParts';
 
 export const metadata: Metadata = {
@@ -37,6 +40,7 @@ const TABS: [string, string, string][] = [
   ['api-keys', 'sp-key', 'API keys'],
   ['white-label', 'sp-wl', 'White-label'],
   ['subscriptions', 'sp-sub', 'Subscriptions'],
+  ['money', 'sp-mon', 'Money'],
 ];
 
 function DiscordWho() {
@@ -49,6 +53,8 @@ function DiscordWho() {
 }
 
 export default async function Page() {
+  const money = await getMoneySettings();
+  const amazonLive = env().AMAZON_MODE === 'live';
   await requireArea('admin');
   // the screens that show one brand take the first one; a platform with none yet shows them empty
   const first = await firstBrandRef();
@@ -80,7 +86,12 @@ export default async function Page() {
                 <TabPanel className="o-settings__panel" id="sp-amz" tab="amazon" tabIndex={0}>
                   <div className="o-settings__head">
                     <h2 className="o-settings__title">Amazon Ads API access</h2>
-                    <span className="a-status -final">Approved</span>
+                    {/* the server's real Amazon mode: live once AIC's own API access is in use */}
+                    {amazonLive ? (
+                      <span className="a-status -final">Live</span>
+                    ) : (
+                      <span className="a-status -neutral">Test mode</span>
+                    )}
                   </div>
                   <p className="o-settings__body">
                     AIC needs its own Amazon Ads API access as a tool provider. Each brand then connects its own Amazon
@@ -105,6 +116,7 @@ export default async function Page() {
                       webhookUrl={ps.discord.webhookUrl}
                       onApplication={ps.discord.onApplication}
                       onStep={ps.discord.onStep}
+                      onSyncFail={ps.discord.onSyncFail}
                     />
                   </div>
                   <div className="o-settings__section" aria-hidden="true">
@@ -177,6 +189,16 @@ export default async function Page() {
                     </a>
                   </p>
                   <SubscriptionHook url={ps.subscriptions.endpointUrl} />
+                </TabPanel>
+                <TabPanel className="o-settings__panel" id="sp-mon" tab="money" tabIndex={0}>
+                  <div className="o-settings__head">
+                    <h2 className="o-settings__title">Money</h2>
+                  </div>
+                  <p className="o-settings__body">
+                    The rules every statement is worked out by. Changing them works out the open statements again;
+                    locked and paid statements never change.
+                  </p>
+                  <MoneySettings base={money.base} lockAfterDays={money.lockAfterDays} timezone={money.timezone} />
                 </TabPanel>
               </div>
             </Tabs>

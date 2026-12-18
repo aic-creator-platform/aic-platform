@@ -64,6 +64,36 @@ async function myCreator(v: Actor) {
 }
 
 /** Start consent: the consent URL and the state cookie's value (the caller sets the cookie). */
+/** Records how a connect attempt ended (every outcome, success or not) in the audit log, so the team can see why
+    creators aren't getting connected: Meta's refusals and missing permissions show here, never Meta's own words or
+    any token. Never fails the callback: a write that doesn't go through is logged and dropped. */
+export async function recordConnectResult(
+  v: Actor,
+  kind: LoginKind | null,
+  status: ConnectStatus,
+  ip?: string | null,
+  /** Meta's error code on its redirect (letters and underscores only), when it sent one */
+  metaError?: string | null,
+): Promise<void> {
+  try {
+    await db().transaction((tx) =>
+      audit(
+        tx,
+        v,
+        {
+          action: 'meta.connect_result',
+          entityType: 'creator',
+          entityId: v.creatorId ?? null,
+          after: { kind, status, ...(metaError ? { metaError: metaError.replace(/[^a-z_]/gi, '').slice(0, 40) } : {}) },
+        },
+        ip ?? null,
+      ),
+    );
+  } catch (err) {
+    console.warn('[meta] recording a connect result failed: ' + (err instanceof Error ? err.name : 'unknown'));
+  }
+}
+
 export async function startConnect(
   v: Actor,
   kind: LoginKind,

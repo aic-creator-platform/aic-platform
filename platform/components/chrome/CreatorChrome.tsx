@@ -1,6 +1,7 @@
 /* AIC Creator Platform: the creator chrome. One bar: the mark alone at the left, then sync state,
    notifications and the account, which carries the creator's name and photo; the section tabs under it on wider screens. Phones keep the bottom tab bar, the
    audit's favourite mobile pattern. */
+import { AppColours, AppWordmark } from './AppBrand';
 import { MeAvatar, MeName, MeSub } from '@/components/session/Me';
 import { ROUTES } from '@/lib/routes';
 import type { CreatorChromeData } from '@/lib/types';
@@ -21,7 +22,8 @@ export function CreatorChrome({ chrome }: { chrome: CreatorChromeData }) {
       </a>
       <AppTop>
         <div className="o-bar">
-          <Wordmark href={ROUTES.creator} className="o-bar__mark" full={false} />
+          <AppWordmark href={ROUTES.creator} className="o-bar__mark" />
+          <AppColours />
           <div className="o-bar__end">
             <span className="o-bar__sync">
               <i className="a-live" aria-hidden="true" />

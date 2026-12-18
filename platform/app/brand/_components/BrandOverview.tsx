@@ -11,8 +11,11 @@ import { useOfferDateRange } from '@/components/providers/DateRangeProvider';
 import { useToast } from '@/components/providers/ToastProvider';
 import { Icon } from '@/components/ui/Icon';
 import { Seg } from '@/components/ui/Seg';
+import { Dropdown } from '@/components/ui/Dropdown';
+import { useRouter } from 'next/navigation';
 import { copyText, downloadText, toCsv } from '@/lib/client/files';
 import { prefersReducedMotion } from '@/lib/hooks/useMedia';
+import { addDays, windowStart } from '@/lib/range';
 import { replaceSearch, useSearchParam } from '@/lib/hooks/useUrl';
 import { overviewFor, type Metric, type Place, type View } from '@/lib/overview';
 import type { BrandOverviewData } from '@/lib/types';
@@ -27,6 +30,7 @@ const isView = (v: string | null): v is View => v === 'final' || v === 'settling
 
 export function BrandOverview({ data, legend }: { data: BrandOverviewData; legend: ReactNode }) {
   const toast = useToast();
+  const router = useRouter();
   const range = useOfferDateRange();
   const param = useSearchParam('view');
   const [picked, setPicked] = useState<View | null>(null);
@@ -92,7 +96,7 @@ export function BrandOverview({ data, legend }: { data: BrandOverviewData; legen
     for (let i = o.from; i < 30; i++) {
       const s = data.series;
       rows.push([
-        data.days[i] + ' 2026',
+        addDays(windowStart(), i),
         s.clicks[i],
         s.dpv[i],
         s.atc[i],
@@ -124,6 +128,24 @@ export function BrandOverview({ data, legend }: { data: BrandOverviewData; legen
         <div className="o-overviewHead__seg">
           <Seg options={VIEWS} value={view} onChange={chooseView} label="Show sales as" />
         </div>
+        {data.campaigns && data.campaigns.length > 1 && (
+          <Dropdown
+            className="-pill o-overviewHead__campaign"
+            label="Campaign"
+            value={data.campaign ?? 'all'}
+            onChange={(v) => {
+              // the server reads the campaign's figures: a navigation, keeping the rest of the address
+              const u = new URL(window.location.href);
+              if (v === 'all') u.searchParams.delete('campaign');
+              else u.searchParams.set('campaign', v);
+              router.push(u.pathname + u.search + u.hash);
+            }}
+            options={[
+              { value: 'all', label: 'All campaigns' },
+              ...data.campaigns.map((c) => ({ value: c.slug, label: c.name })),
+            ]}
+          />
+        )}
         <PanelTrigger
           panel="panel-range"
           className="o-overviewHead__range"

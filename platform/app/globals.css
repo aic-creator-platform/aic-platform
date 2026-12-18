@@ -919,6 +919,23 @@ svg {
   outline-offset: -1px;
 }
 
+/* ---- no picture yet: a plain product tile in the picture's own box (its class gives the size) ---- */
+.a-imgEmpty {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  aspect-ratio: 1;
+  border-radius: var(--r-sm);
+  background: var(--c-fill);
+  color: var(--c-text-2);
+  outline: 1px solid rgb(var(--ink) / 0.12);
+  outline-offset: -1px;
+}
+.a-imgEmpty .a-svg {
+  width: 40%;
+  height: 40%;
+}
+
 /* ---- placement icon tile ---- */
 .a-iconTile {
   display: inline-grid;
@@ -9988,4 +10005,54 @@ body:has(.o-appTabs) .m-toast {
   font-weight: var(--w-mid);
   letter-spacing: 0.02em;
   cursor: default;
+}
+
+/* ---- the AIC team's brand controls and campaign editor (admin brand and campaign pages) ---- */
+.m-brandControls {
+  display: grid;
+  gap: 1.2rem;
+  margin-block-end: 1.6rem;
+}
+.m-brandControls__ask {
+  border-color: var(--c-fail);
+}
+.o-campEdit {
+  display: grid;
+  gap: 1.4rem;
+  margin-block-end: 1.6rem;
+}
+.o-campEdit textarea.a-input {
+  min-height: 7rem;
+  resize: vertical;
+}
+
+/* ---- a table row's own buttons (RowAction): side by side; the confirm step reads as one line ---- */
+.m-table__acts,
+.m-table__ask {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.m-table__askText {
+  font-size: 1.3rem;
+  color: var(--c-text-2);
+  max-width: 24rem;
+  white-space: normal;
+  text-align: end;
+}
+
+/* ---- the Amazon CSV import card (admin brand, Amazon tab) ---- */
+.o-csvImport {
+  display: grid;
+  gap: 1.2rem;
+  margin-block-start: 1.6rem;
+}
+.o-csvImport__result {
+  display: grid;
+  gap: 1rem;
+}
+.o-csvImport select.a-input {
+  min-width: 14rem;
 }

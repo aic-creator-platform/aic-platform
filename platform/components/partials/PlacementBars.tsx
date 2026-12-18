@@ -6,7 +6,7 @@ import { Money } from '@/components/ui/Money';
 import { count, dollars, moneyText, sum } from '@/lib/format';
 import type { OverviewPlacement } from '@/lib/types';
 
-const ICON = { mc: 'i-chat', lib: 'i-bio', fb: 'i-tap' } as const;
+const ICON = { mc: 'i-chat', mcg: 'i-chart', lib: 'i-bio', fb: 'i-tap' } as const;
 
 /** last 30 days, final view: share of final sales, bar width in tenths of the best placement, sales per click */
 function figures(places: OverviewPlacement[]) {

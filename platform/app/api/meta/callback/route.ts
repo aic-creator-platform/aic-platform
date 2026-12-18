@@ -12,7 +12,7 @@
    in this URL doesn't travel on. */
 import { cookies } from 'next/headers';
 import { HOME } from '@/lib/auth';
-import { completeConnect, returnPath } from '@/lib/server/meta/connect';
+import { completeConnect, recordConnectResult, returnPath, type ConnectStatus } from '@/lib/server/meta/connect';
 import { stateCookieHeader, stateCookieName, verifyState } from '@/lib/server/meta/state';
 import { ActionError, clientIp, getViewer } from '@/lib/server/viewer';
 
@@ -42,24 +42,30 @@ export async function GET(request: Request) {
     state: params.get('state'),
     sessionId: v.sessionId,
   });
+  const ip = await clientIp();
   if (!check.ok) {
     const status = check.reason === 'missing' || check.reason === 'expired' ? 'expired' : 'error';
+    await recordConnectResult(v, null, status, ip);
     return go(withStatus(returnPath(check.returnTo), status));
   }
-  const back = (status: string) => go(withStatus(returnPath(check.returnTo), status));
+  // every outcome is recorded (audit log, "meta.connect_result"), so failed connects can be traced
+  const back = async (status: ConnectStatus, metaError?: string) => {
+    await recordConnectResult(v, check.kind, status, ip, metaError);
+    return go(withStatus(returnPath(check.returnTo), status));
+  };
 
   const error = params.get('error') ?? params.get('error_reason');
   if (error) {
-    if (error === 'access_denied' || error === 'user_denied') return back('denied');
+    if (error === 'access_denied' || error === 'user_denied') return back('denied', error);
     console.warn('[meta] consent came back with error ' + JSON.stringify(error.replace(/[^a-z_]/gi, '').slice(0, 40)));
-    return back('failed');
+    return back('failed', error);
   }
   // Instagram appends "#_" to the code; anything else unexpected is refused
   const code = (params.get('code') ?? '').replace(/#_$/, '');
   if (!/^[A-Za-z0-9._~+/=-]{8,2048}$/.test(code)) return back('failed');
 
   try {
-    return back(await completeConnect(v, check.kind, code, { ip: await clientIp() }));
+    return back(await completeConnect(v, check.kind, code, { ip }));
   } catch (err) {
     if (err instanceof ActionError) return back('error');
     console.error('[meta] completing consent failed: ' + (err instanceof Error ? err.name : 'unknown'));

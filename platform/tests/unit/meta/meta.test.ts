@@ -5,7 +5,13 @@ import { and, eq } from 'drizzle-orm';
 import { afterAll, describe, expect, it } from 'vitest';
 import * as s from '@/db/schema';
 import { decryptSecret } from '@/lib/server/crypto';
-import { completeConnect, disconnect, loginContext, startConnect } from '@/lib/server/meta/connect';
+import {
+  completeConnect,
+  disconnect,
+  loginContext,
+  recordConnectResult,
+  startConnect,
+} from '@/lib/server/meta/connect';
 import { handleMetaRequest, parseSignedRequest } from '@/lib/server/meta/deletion';
 import { liveClient } from '@/lib/server/meta/client';
 import { mockClient } from '@/lib/server/meta/mock';
@@ -259,6 +265,22 @@ describe.skipIf(!hasDb)('connecting Instagram and Facebook', () => {
       'missing-permissions',
     );
     expect(await db.select().from(s.metaLogins).where(eq(s.metaLogins.creatorId, c.id))).toHaveLength(0);
+  });
+
+  it('records how each connect ended, with Meta’s error code and nothing else from Meta', async () => {
+    const { c, actor } = await creator();
+    await recordConnectResult(actor, 'facebook', 'missing-permissions', '198.51.100.7');
+    await recordConnectResult(actor, 'facebook', 'failed', null, 'app_not_setup: <script>');
+    const rows = await db
+      .select()
+      .from(s.auditLog)
+      .where(and(eq(s.auditLog.entityId, c.id), eq(s.auditLog.action, 'meta.connect_result')))
+      .orderBy(s.auditLog.at);
+    expect(rows.map((r) => r.after)).toEqual([
+      { kind: 'facebook', status: 'missing-permissions' },
+      { kind: 'facebook', status: 'failed', metaError: 'app_not_setupscript' },
+    ]);
+    expect(rows[0]).toMatchObject({ actorUserId: actor.userId, actorRole: 'creator', entityType: 'creator' });
   });
 
   it('a Facebook login outlives its 60-day user token (its Pages’ tokens still read); an Instagram one doesn’t', async () => {
