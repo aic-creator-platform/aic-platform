@@ -414,8 +414,10 @@ i.s-hero__sparkDot {
   align-items: center;
   gap: 0.4rem;
 }
+/* the note under each figure ("+174 settling") says why a final 0 can sit next to Amazon's own count */
 .t-brandOverview .m-kpi .m-kpi__meta {
-  display: none;
+  margin-top: 0.4rem;
+  white-space: normal;
 }
 .t-brandOverview .m-kpi .s-kpi__value {
   margin: 0;

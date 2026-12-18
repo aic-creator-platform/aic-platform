@@ -80,7 +80,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               </TabPanel>
               <TabPanel className="m-tabPanel" id="p-cr" tab="creators" tabIndex={0}>
                 {creators.rows.length === 0 ? (
-                  <p className="u-note">No creators on this campaign yet. Use Invite creators to add some.</p>
+                  <p className="u-note">
+                    {c.invited
+                      ? 'No creators have joined yet: ' +
+                        c.invited +
+                        (c.invited === 1 ? ' invite is' : ' invites are') +
+                        ' waiting for an answer.'
+                      : 'No creators on this campaign yet. Use Invite creators to add some.'}
+                  </p>
                 ) : (
                   <QuietTable
                     data={creators}
