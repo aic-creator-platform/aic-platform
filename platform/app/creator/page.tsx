@@ -128,6 +128,13 @@ export default async function Page() {
                     <a href={ROUTES.creatorStatements + '#' + payout.month}>{monthOnly(payout.month) + ' statement'}</a>
                   </>
                 )}
+                {kpis.salesNoLink > 0 && (
+                  <span>
+                    {'Commission on ' +
+                      moneyText(kpis.salesNoLink) +
+                      ' of sales is waiting for Amazon to show which link made them'}
+                  </span>
+                )}
               </p>
               {/* final days, then the projected days (dashed), so the settling days don't read as a fall */}
               <HeroSpark
@@ -246,7 +253,15 @@ export default async function Page() {
                         </p>
                       </div>
                     ))}
-                    <p className="m-placeRows__foot">Each placement has its own commission rate.</p>
+                    <p className="m-placeRows__foot">
+                      {'Each placement has its own commission rate.' +
+                        (kpis.clicksNoLink > 0
+                          ? ' ' +
+                            count(kpis.clicksNoLink) +
+                            (kpis.clicksNoLink === 1 ? ' click isn’t' : ' clicks aren’t') +
+                            ' in a row above yet: Amazon shows a link’s own figures from 10 clicks.'
+                          : '')}
+                    </p>
                   </section>
                   {/* Statements: settling, then locked with its refund adjustment */}
                   <section className="m-tile m-statements" aria-labelledby="st-title">

@@ -26,6 +26,7 @@ import {
   statementLines,
   statements,
   trackingLinks,
+  unsplitDailyMetrics,
 } from '@/db/schema';
 import { MONTHS_LONG } from '@/lib/format';
 import { STANDIN } from '@/lib/routes';
@@ -326,6 +327,9 @@ export interface CreatorTally {
   salesSettling: number;
   commission: number;
   commissionSettling: number;
+  /** the part of clicks and sales Amazon reports for the creator but not for any one link (creatorUnsplit) */
+  clicksNoLink: number;
+  salesNoLink: number;
 }
 
 export interface CreatorLinkTally extends CreatorTally {
@@ -341,6 +345,8 @@ export const emptyCreatorTally = (): CreatorTally => ({
   salesSettling: 0,
   commission: 0,
   commissionSettling: 0,
+  clicksNoLink: 0,
+  salesNoLink: 0,
 });
 
 export function addCreatorTally(into: CreatorTally, t: CreatorTally): CreatorTally {
@@ -351,6 +357,8 @@ export function addCreatorTally(into: CreatorTally, t: CreatorTally): CreatorTal
   into.salesSettling += t.salesSettling;
   into.commission += t.commission;
   into.commissionSettling += t.commissionSettling;
+  into.clicksNoLink += t.clicksNoLink;
+  into.salesNoLink += t.salesNoLink;
   return into;
 }
 
@@ -452,6 +460,60 @@ export function creatorTallyOf(p: CreatorPriced, linkIds?: Set<string>): Creator
   for (const [id, t] of p.perLink) if (!linkIds || linkIds.has(id)) addCreatorTally(sum, t);
   return sum;
 }
+
+/** What Amazon reports for the creator beyond their links' figures, per campaign, between two days (from null: since
+    the start). Amazon hides a link's figures until it has 10 clicks, yet counts them, and any sale they led to, in
+    the creator's total (unsplit_daily_metrics, as on the brand's screens). No commission is worked out here: each
+    link has its own rate, and Amazon hasn't said which link it was. */
+export async function creatorUnsplit(
+  creatorId: string,
+  from: string | null,
+  to: string,
+): Promise<Map<string, CreatorTally>> {
+  const { settings, finalThrough } = await creatorMoneyDay();
+  const total = settings.base === 'total';
+  const rows = await db()
+    .select({
+      campaignId: unsplitDailyMetrics.campaignId,
+      day: unsplitDailyMetrics.day,
+      clicks: unsplitDailyMetrics.clicks,
+      purchases: unsplitDailyMetrics.purchases,
+      totalPurchases: unsplitDailyMetrics.totalPurchases,
+      sales: unsplitDailyMetrics.salesCents,
+      totalSales: unsplitDailyMetrics.totalSalesCents,
+    })
+    .from(unsplitDailyMetrics)
+    .where(
+      and(
+        eq(unsplitDailyMetrics.creatorId, creatorId),
+        from ? gte(unsplitDailyMetrics.day, from) : undefined,
+        lte(unsplitDailyMetrics.day, to),
+      ),
+    );
+  const out = new Map<string, CreatorTally>();
+  for (const r of rows) {
+    const orders = total ? r.totalPurchases : r.purchases;
+    const sales = Number(total ? r.totalSales : r.sales);
+    let t = out.get(r.campaignId);
+    if (!t) out.set(r.campaignId, (t = emptyCreatorTally()));
+    t.clicks += r.clicks;
+    t.clicksNoLink += r.clicks;
+    t.orders += orders;
+    t.sales += sales;
+    t.salesNoLink += sales;
+    if (r.day > finalThrough) {
+      t.ordersSettling += orders;
+      t.salesSettling += sales;
+    }
+  }
+  return out;
+}
+
+/** the same over Home's 30 days */
+export const creatorWindowUnsplit = cache(async (creatorId: string): Promise<Map<string, CreatorTally>> => {
+  const d = await creatorMoneyDay();
+  return creatorUnsplit(creatorId, d.from, d.to);
+});
 
 /** rates in percent for one creator on one campaign on a day (12.5, not 1250) */
 export function creatorPercentRates(
@@ -834,13 +896,15 @@ export async function getCreatorStats(
   creatorId: string,
 ): Promise<{ clicks: number; finalSales: number; earnedMonth: string; earned: number }> {
   const c = await mustCreator(creatorId);
-  const [d, w, ret, links] = await Promise.all([
+  const [d, w, extra, ret, links] = await Promise.all([
     creatorMoneyDay(),
     creatorWindowFigures(c.id),
+    creatorWindowUnsplit(c.id),
     retainerOf(c.id),
     creatorLinks(c.id),
   ]);
   const t = creatorTallyOf(w);
+  for (const x of extra.values()) addCreatorTally(t, x);
   const month = parseMonth(ret.month);
   const saved = await db()
     .select({ total: statements.totalCents })

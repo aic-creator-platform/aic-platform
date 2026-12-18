@@ -614,6 +614,8 @@ export interface CreatorCampaign extends CampaignBrief {
     salesSettling: number;
     commission: number;
     commissionSettling: number;
+    /** the part of sales Amazon hasn't tied to one link yet, so no commission is worked out on it */
+    salesNoLink: number;
   } | null;
 }
 
@@ -628,6 +630,10 @@ export interface CreatorKpis {
   salesSettling: number;
   commission: number;
   commissionSettling: number;
+  /** the part of clicks and sales Amazon hasn't tied to one link yet (a link under 10 clicks), counted above.
+      Commission waits for it: each link has its own rate */
+  clicksNoLink: number;
+  salesNoLink: number;
 }
 
 /** The next payout the creator can expect, from their statements. */

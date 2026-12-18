@@ -1,7 +1,9 @@
 /* The screens count what Amazon reports only as a campaign or creator total (unsplit_daily_metrics): a link under 10
    lifetime clicks reads zero per link, but its clicks are in Amazon's campaign total, so the brand's, campaign's and
-   creator's figures add them in. Per-placement and per-link figures don't (those rows belong to no placement). The
-   session is stood in for, since the data functions need a request. */
+   creator's figures add them in, on the creator's own screens too. Per-placement and per-link figures don't (those
+   rows belong to no placement), nor does commission (each link has its own rate). The session is stood in for, since
+   the data functions need a request. */
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as s from '@/db/schema';
 import { addDays } from '@/lib/server/amazon/client';
@@ -22,12 +24,15 @@ vi.mock('@/lib/server/viewer', async (importOriginal) => {
         throw new mod.ActionError("You don't have access to that.", 'forbidden');
       return session.viewer;
     }),
+    getViewer: vi.fn(async () => session.viewer),
   };
 });
 
 const brandData = await import('@/lib/data/brand');
 const adminData = await import('@/lib/data/admin');
 const chrome = await import('@/lib/data/chrome');
+const creatorData = await import('@/lib/data/creator');
+const journey = await import('@/lib/data/journey');
 
 describe.skipIf(!hasDb)('screens with Amazon’s campaign and creator totals', () => {
   const { db, client: pg } = testDb();
@@ -140,5 +145,77 @@ describe.skipIf(!hasDb)('screens with Amazon’s campaign and creator totals', (
     await adminData.listCohorts();
     await chrome.getAdminChrome();
     await chrome.getBrandChrome(brandId);
+  });
+
+  it('shows a creator the sale Amazon reports for them but not for one link', async () => {
+    const c = await makeCampaign(db, brandId);
+    const creatorId = await makeCreator(db, ['manychat', 'link-in-bio']);
+    const other = await makeCreator(db, ['manychat']);
+    await enrol(db, c.id, creatorId, 'ag-sale');
+    await enrol(db, c.id, other, 'ag-other');
+    await db.insert(s.commissionRules).values({
+      brandId,
+      campaignId: c.id,
+      creatorId,
+      effectiveFrom: '2026-01-01',
+      rateManychatBps: 8000,
+      rateLinkInBioBps: 10000,
+    });
+    // both links are under 10 clicks, so Amazon shows zeros for them
+    for (const [placement, aaCreativeId] of [
+      ['manychat', 'mc'],
+      ['link-in-bio', 'lib'],
+    ] as const) {
+      const linkId = await makeLink(db, {
+        brandId,
+        campaignId: c.id,
+        creatorId,
+        placement,
+        aaCampaignId: c.aaCampaignId!,
+        aaAdgroupId: 'ag-sale',
+        aaCreativeId,
+      });
+      await db.insert(s.linkDailyMetrics).values({ linkId, day: recent, masked: true });
+    }
+    const sale = { purchases: 1, totalPurchases: 1, salesCents: 3999, totalSalesCents: 3999 };
+    await db.insert(s.unsplitDailyMetrics).values([
+      { brandId, campaignId: c.id, creatorId, day: addDays(recent, -1), clicks: 7 },
+      { brandId, campaignId: c.id, creatorId, day: recent, clicks: 9, ...sale },
+      // someone else's, and the campaign's own: never this creator's
+      { brandId, campaignId: c.id, creatorId: other, day: recent, clicks: 4, ...sale },
+      { brandId, campaignId: c.id, creatorId: null, day: recent, clicks: 5, ...sale },
+    ]);
+
+    const admin = session.viewer!;
+    session.viewer = { ...admin, role: 'creator', creatorId };
+    try {
+      const k = await journey.getCreatorKpis(creatorId);
+      expect(k).toMatchObject({ clicks: 16, orders: 1, ordersSettling: 1, sales: 39.99, salesSettling: 39.99 });
+      // which link it was isn't known, so neither is the rate: no commission, and the screen says it is waiting
+      expect(k).toMatchObject({ commission: 0, clicksNoLink: 16, salesNoLink: 39.99 });
+      expect((await creatorData.getCreatorEarningsSummary(creatorId)).commission).toBe(0);
+      const [camp] = await journey.listCreatorCampaigns(creatorId);
+      expect(camp.perf).toMatchObject({ clicks: 16, orders: 1, sales: 39.99, commission: 0, salesNoLink: 39.99 });
+      const places = await creatorData.listCreatorPlacementEarnings(creatorId);
+      expect(places.map((p) => p.clicks)).toEqual([0, 0]);
+
+      // Amazon then shows the link: the sync moves the sale onto it, and it is counted once, with its commission
+      const [link] = (await creatorData.creatorLinks(creatorId)).filter((l) => l.placement === 'link-in-bio');
+      await db.delete(s.unsplitDailyMetrics).where(eq(s.unsplitDailyMetrics.creatorId, creatorId));
+      await db
+        .update(s.linkDailyMetrics)
+        .set({ clicks: 16, masked: false, ...sale })
+        .where(eq(s.linkDailyMetrics.linkId, link.id));
+      expect(await journey.getCreatorKpis(creatorId)).toMatchObject({
+        clicks: 16,
+        orders: 1,
+        sales: 39.99,
+        commission: 39.99,
+        clicksNoLink: 0,
+        salesNoLink: 0,
+      });
+    } finally {
+      session.viewer = admin;
+    }
   });
 });

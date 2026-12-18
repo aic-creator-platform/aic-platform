@@ -14,6 +14,7 @@ import { isUuid } from '@/lib/server/money/sqlx';
 import { campaignRates, creatorCampaignRates } from '@/lib/server/rates';
 import { getViewer, requireActor } from '@/lib/server/viewer';
 import {
+  addCreatorTally,
   creatorEnrolment,
   creatorEnrolments,
   creatorFor,
@@ -23,7 +24,10 @@ import {
   creatorRateDay,
   creatorRuleBook,
   creatorTallyOf,
+  creatorUnsplit,
   creatorWindowFigures,
+  creatorWindowUnsplit,
+  emptyCreatorTally,
   listCreatorLinkGroups,
   priceCreatorLinks,
   type CreatorEnrolment,
@@ -202,6 +206,7 @@ const perfOf = (period: string, t: CreatorTally): NonNullable<CreatorCampaign['p
   salesSettling: dollars(t.salesSettling),
   commission: dollars(t.commission),
   commissionSettling: dollars(t.commissionSettling),
+  salesNoLink: dollars(t.salesNoLink),
 });
 
 /** The addresses of the creator's campaigns on their screens. */
@@ -214,13 +219,17 @@ export async function listCreatorCampaignIds(creatorId: string): Promise<string[
     for them. Live: the 30 days to yesterday (the Home and Links figures). Ended: the whole campaign. */
 export async function listCreatorCampaigns(creatorId: string): Promise<CreatorCampaignView[]> {
   const c = await signedInCreator(creatorId);
-  const [d, ens, links, w, groups] = await Promise.all([
+  const [d, ens, links, w, extra, groups] = await Promise.all([
     creatorMoneyDay(),
     creatorEnrolments(c.id),
     creatorLinks(c.id),
     creatorWindowFigures(c.id),
+    creatorWindowUnsplit(c.id),
     listCreatorLinkGroups(c.id),
   ]);
+  /* a campaign's links plus what Amazon reports for the creator there but not for any one link */
+  const withUnsplit = (t: CreatorTally, more: Map<string, CreatorTally>, campaignId: string) =>
+    addCreatorTally(t, more.get(campaignId) ?? emptyCreatorTally());
   const range = shortDate(d.from) + ' to ' + shortDate(d.to);
   const out: CreatorCampaignView[] = [];
   for (const phase of ['live', 'invited', 'ended'] as const) {
@@ -229,11 +238,19 @@ export async function listCreatorCampaigns(creatorId: string): Promise<CreatorCa
       const g = groups.find((x) => x.campaignId === e.key);
       const mine = links.filter((l) => l.campaignId === e.campaignId);
       let perf: CreatorCampaign['perf'] = null;
-      if (phase === 'live') perf = perfOf('Last 30 days, ' + range, creatorTallyOf(w, new Set(mine.map((l) => l.id))));
+      if (phase === 'live')
+        perf = perfOf(
+          'Last 30 days, ' + range,
+          withUnsplit(creatorTallyOf(w, new Set(mine.map((l) => l.id))), extra, e.campaignId),
+        );
       else if (phase === 'ended')
         perf = perfOf(
           'Whole campaign, ' + campaignDatesLine(brief),
-          creatorTallyOf(await priceCreatorLinks(c.id, mine, null, d.to)),
+          withUnsplit(
+            creatorTallyOf(await priceCreatorLinks(c.id, mine, null, d.to)),
+            await creatorUnsplit(c.id, null, d.to),
+            e.campaignId,
+          ),
         );
       out.push({ ...brief, status: phase, links: g?.links ?? [], waiting: g?.waiting, perf });
     }
@@ -253,13 +270,16 @@ export async function getCreatorCampaign(
 }
 
 /** The Home KPI row: clicks, orders, attributed sales and commission over the 30 days to yesterday, across every
-    link the creator has, each with its settling part. */
+    link the creator has, each with its settling part. Clicks, orders and sales include what Amazon reports for the
+    creator but not for any one link yet; commission on that part waits for the link, as each has its own rate. */
 export async function getCreatorKpis(creatorId: string): Promise<CreatorKpis> {
   const c = await signedInCreator(creatorId);
-  const [d, w] = await Promise.all([creatorMoneyDay(), creatorWindowFigures(c.id)]);
+  const [d, w, extra] = await Promise.all([creatorMoneyDay(), creatorWindowFigures(c.id), creatorWindowUnsplit(c.id)]);
   const t = creatorTallyOf(w);
+  for (const x of extra.values()) addCreatorTally(t, x);
   return {
     ...perfOf('', t),
+    clicksNoLink: t.clicksNoLink,
     period: 'Last 30 days',
     range: shortDate(d.from) + ' to ' + shortDate(d.to),
   };
