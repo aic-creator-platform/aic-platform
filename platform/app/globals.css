@@ -10056,3 +10056,44 @@ body:has(.o-appTabs) .m-toast {
 .o-csvImport select.a-input {
   min-width: 14rem;
 }
+
+/* the page's place while the next page loads (components/chrome/PageLoading): a slim bar under the tabs, shown
+   after a moment so a quick page doesn't flash it, and still for reduced motion */
+.o-pageLoading {
+  position: relative;
+  height: 0.2rem;
+  margin: 2.4rem 0 0;
+  overflow: hidden;
+  border-radius: 0.1rem;
+  background: var(--c-line-soft);
+  opacity: 0;
+  animation: pageLoadingShow 0s 200ms forwards;
+}
+.o-pageLoading::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  background: var(--c-accent);
+  animation: pageLoadingMove 1.2s ease-in-out infinite;
+}
+@keyframes pageLoadingShow {
+  to {
+    opacity: 1;
+  }
+}
+@keyframes pageLoadingMove {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .o-pageLoading::after {
+    width: 100%;
+    opacity: 0.4;
+    animation: none;
+  }
+}

@@ -21,6 +21,7 @@ import { eq } from 'drizzle-orm';
 import { accounts, rateLimits, sessions, users, verifications } from '@/db/schema';
 import { db, workerRequest } from './db';
 import { resetPasswordEmail } from './email';
+import { safeErrorMessage } from './safe-error';
 import { env } from './env';
 import { enqueue, kick } from './jobs';
 import { sealPayload } from './payload';
@@ -48,6 +49,14 @@ function build() {
     // with ?error=, never to Better Auth's own error page
     onAPIError: { errorURL: '/sign-in' },
     telemetry: { enabled: false },
+    // Better Auth's own error lines, through safeErrorMessage: a failed session lookup's query error carries the
+    // session token among its values (it reached the Worker logs on 18 Dec), and the database's reason is its cause
+    logger: {
+      log: (level, message, ...args) =>
+        (level === 'error' ? console.error : console.warn)(
+          '[auth] ' + [message, ...args].map(safeErrorMessage).filter(Boolean).join(': '),
+        ),
+    },
     disabledPaths: [
       '/sign-up/email',
       '/sign-in/email',

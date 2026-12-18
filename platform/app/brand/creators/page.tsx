@@ -58,6 +58,7 @@ export default async function Page() {
               <TableSelect name="placement" label="Placement">
                 <option value="">All placements</option>
                 <option>ManyChat</option>
+                <option>ManyChat growth</option>
                 <option>Link-in-bio</option>
                 <option>Facebook bio button</option>
               </TableSelect>
