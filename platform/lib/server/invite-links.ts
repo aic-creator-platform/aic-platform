@@ -61,6 +61,8 @@ export async function createInviteLink(actor: Viewer, campaignId: string, t: Lin
   if (actor.role !== 'admin') throw new ActionError('Only the AIC team can make invite links.', 'forbidden');
   if (t.cap < 1 || t.cap > 500) throw new ActionError('Use a cap from 1 to 500.');
   if (t.expiresAt <= new Date()) throw new ActionError('Choose an expiry in the future.');
+  if (!t.retainerCents && Object.values(t.rates).every((r) => r === 0))
+    throw new ActionError('This link would pay nothing. Set the campaign’s rates in Commission rules first.');
   const token = newToken(16);
   return db().transaction(async (tx) => {
     const [c] = await tx
@@ -202,13 +204,29 @@ export async function joinWithLink(viewer: Viewer, token: string): Promise<{ cam
       });
     }
     const today = new Date().toISOString().slice(0, 10);
-    const terms = {
+    const linkRates = {
       rateManychatBps: link.rateManychatBps,
       rateLinkInBioBps: link.rateLinkInBioBps,
       rateFbBioBps: link.rateFbBioBps,
       rateManychatGrowthBps: link.rateManychatGrowthBps,
-      retainerCents: link.retainerCents,
     };
+    // a link that sets no commission doesn't take away what this creator was already offered for the campaign
+    const [offered] = await tx
+      .select({
+        rateManychatBps: commissionRules.rateManychatBps,
+        rateLinkInBioBps: commissionRules.rateLinkInBioBps,
+        rateFbBioBps: commissionRules.rateFbBioBps,
+        rateManychatGrowthBps: commissionRules.rateManychatGrowthBps,
+        retainerCents: commissionRules.retainerCents,
+      })
+      .from(commissionRules)
+      .where(and(eq(commissionRules.campaignId, campaignId), eq(commissionRules.creatorId, creatorId)))
+      .orderBy(desc(commissionRules.effectiveFrom))
+      .limit(1);
+    const terms =
+      offered && Object.values(linkRates).every((r) => r === 0)
+        ? { ...offered, retainerCents: link.retainerCents || offered.retainerCents }
+        : { ...linkRates, retainerCents: link.retainerCents };
     await tx
       .insert(commissionRules)
       .values({

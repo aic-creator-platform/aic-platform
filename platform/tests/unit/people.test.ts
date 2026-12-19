@@ -157,6 +157,35 @@ describe.skipIf(!hasDb)('people', () => {
   }
   const tokenOf = (url: string) => new URL(url, 'http://x').searchParams.get('l')!;
 
+  it('a link at 0% neither gets made nor takes away the rates a creator was already offered', async () => {
+    const w = await makeWorld({ enrol: false });
+    const c = w.creators[0];
+    const link = (pct: number, retainer = 0) =>
+      createInviteLink(admin, w.campaignId, {
+        cap: 5,
+        expiresAt: new Date(Date.now() + 86_400_000),
+        template: 'x',
+        ...terms(pct, retainer),
+      } as never);
+    await expect(link(0)).rejects.toThrow(/would pay nothing/);
+    await inviteCreatorsToCampaign(admin, w.campaignId, [c.id], terms(80));
+    // one made before that was refused
+    const old = await link(10);
+    await db()
+      .update(s.inviteLinks)
+      .set({ rateManychatBps: 0, rateLinkInBioBps: 0, rateFbBioBps: 0, rateManychatGrowthBps: 0 })
+      .where(eq(s.inviteLinks.id, old.id));
+    await joinWithLink(asCreator(w), tokenOf(old.url));
+    const [rule] = await db()
+      .select()
+      .from(s.commissionRules)
+      .where(and(eq(s.commissionRules.campaignId, w.campaignId), eq(s.commissionRules.creatorId, c.id)));
+    expect([rule.rateManychatBps, rule.rateLinkInBioBps, rule.rateFbBioBps, rule.rateManychatGrowthBps]).toEqual([
+      8000, 8000, 8000, 8000,
+    ]);
+    expect((await link(0, 500)).retainer).toBe(500);
+  });
+
   it('keeps the day someone joined when they open an older invite email', async () => {
     const w = await makeWorld(); // active since 2020
     const { token } = await freshToken(w);

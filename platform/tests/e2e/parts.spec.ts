@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { rangeDay } from './helpers';
+import { choose, rangeDay } from './helpers';
 
 /* Shared parts: the date picker, readable charts, tables, clean CSV,
    info tips and the cohort heatmap. */
@@ -69,7 +69,7 @@ test.describe('shared parts', () => {
 
   test('tracking links filter by creator', async ({ page }) => {
     await page.goto('/brand/links');
-    await page.locator('main .m-toolbar select').first().selectOption('Imani Brooks');
+    await choose(page, /^Creator/, 'Imani Brooks');
     const rows = page.locator('tbody tr:visible');
     await expect(rows.first()).toContainText('Imani Brooks');
     for (const t of await rows.allInnerTexts()) expect(t).toContain('Imani Brooks');

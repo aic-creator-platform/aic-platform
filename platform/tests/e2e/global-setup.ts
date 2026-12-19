@@ -32,4 +32,6 @@ export default async function globalSetup() {
   const env = { ...process.env, DATABASE_URL: url };
   execSync('npx tsx db/seed/index.ts', { env, stdio: 'inherit' });
   execSync('node db/seed/mock-amazon-tokens.mjs', { env, stdio: 'inherit' });
+  // Instagram and Facebook logins, posts and views: without them the Media and Accounts screens were tested empty
+  execSync('npx tsx db/seed/mock-meta.ts', { env: { ...env, META_MODE: 'mock' }, stdio: 'inherit' });
 }

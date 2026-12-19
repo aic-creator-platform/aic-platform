@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures';
+import { choose } from './helpers';
 
 /* the audit trail. A commission rate change shows the old and new value, who made it and when; the filters
    narrow the rows; a brand's Activity tab lists only that brand's events. */
@@ -29,7 +30,7 @@ test('filtering by target type shows only commission rule rows, and Clear filter
   const rows = page.locator('.m-audit__row');
   const all = await rows.count();
   expect(all).toBeGreaterThan(30);
-  await page.getByLabel('Target type').selectOption('Commission rule');
+  await choose(page, /Target type/, 'Commission rule');
   const count = await rows.count();
   expect(count).toBeGreaterThan(0);
   expect(count).toBeLessThan(all);

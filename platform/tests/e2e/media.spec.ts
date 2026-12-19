@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, signInAs, test } from './fixtures';
+import { choose } from './helpers';
 
 async function signIn(page: Page, baseURL: string | undefined, role: 'brand' | 'admin') {
   await signInAs(page.context(), baseURL ?? '', role);
@@ -36,7 +37,7 @@ test.describe('media', () => {
     const byViews = await views();
     expect(byViews).toEqual([...byViews].sort((a, b) => b - a));
     const first = await page.locator('.m-mediaCard').first().getAttribute('data-post');
-    await page.getByLabel('Sort', { exact: true }).selectOption('newest');
+    await choose(page, /^Sort/, 'Newest');
     await expect(page.locator('.m-mediaCard').first()).not.toHaveAttribute('data-post', first!);
     const ages = await page.locator('.m-mediaCard__age').allInnerTexts();
     const days = ages.map((a) => (a === 'today' ? 0 : parseInt(a, 10)));
@@ -82,12 +83,14 @@ test.describe('media', () => {
     await signIn(page, baseURL, 'admin');
     await page.goto('/admin/media');
     await expect(page.locator('.o-pageHead__meta')).toContainText('All brands');
-    await page.getByLabel('Brand', { exact: true }).selectOption('northfield-naturals');
+    await choose(page, /^Brand/, 'Northfield Naturals');
     await expect(page.locator('.o-pageHead__meta')).not.toContainText('All brands');
-    await expect(page.getByLabel('Campaign', { exact: true }).locator('option')).toHaveText([
-      'All campaigns',
-      'Morning routine',
-    ]);
+    await page
+      .getByRole('combobox', { name: /^Campaign/ })
+      .or(page.getByRole('button', { name: /^Campaign/ }))
+      .first()
+      .click();
+    await expect(page.getByRole('option')).toHaveText(['All campaigns', 'Morning routine']);
   });
 });
 

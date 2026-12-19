@@ -72,3 +72,13 @@ export function rangeDay(back = 0): string {
   const d = new Date(Date.now() - (1 + back) * 864e5);
   return MONTH_NAMES[d.getUTCMonth()] + ' ' + d.getUTCDate();
 }
+
+/** pick an option in one of the app's dropdowns (components/ui/Dropdown.tsx), by its accessible name */
+export async function choose(page: Page, label: string | RegExp, option: string) {
+  await page
+    .getByRole('combobox', { name: label })
+    .or(page.getByRole('button', { name: label }))
+    .first()
+    .click();
+  await page.getByRole('option', { name: option, exact: true }).click();
+}

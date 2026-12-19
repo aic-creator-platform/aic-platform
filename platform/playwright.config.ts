@@ -54,6 +54,9 @@ export default defineConfig({
       APP_URL: baseURL,
       EMAIL_TRANSPORT: 'log',
       AMAZON_MODE: 'mock',
+      META_MODE: 'mock',
+      // short job runs: the setup calls the scheduler and waits for its answer
+      CRON_BUDGET_MS: '8000',
     },
   },
 });

@@ -148,9 +148,10 @@ test.describe('copy and export', () => {
     await page.goto('/brand/links');
     await page.locator('tbody tr').first().locator('.m-table__copy').click();
     await expect(page.locator('.m-toast')).toHaveText(/link copied$/);
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
-      /^https:\/\/www\.amazon\.com\/.*tag=maas$/,
-    );
+    // exactly the link as it was made: nothing added, or its sales would go to another tag
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toMatch(/^https:\/\/www\.amazon\.com\/dp\/\w{10}\?maas=.*&aa_creativeid=\w+$/);
+    expect(copied).toBe(await page.locator('tbody tr').first().locator('.m-table__url').getAttribute('title'));
   });
 
   test('Share report copies the page link', async ({ page, context }) => {
@@ -158,7 +159,10 @@ test.describe('copy and export', () => {
     await page.goto('/brand');
     await page.getByRole('button', { name: 'Share report' }).click();
     await expect(page.locator('.m-toast')).toHaveText('Report link copied.');
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/brand$/);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+      // its days are written out, so it shows the same figures whenever it is opened
+      /\/brand\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/,
+    );
   });
 
   test('Export CSV on the overview downloads the days with their header', async ({ page }) => {
@@ -181,8 +185,10 @@ test.describe('copy and export', () => {
       page.waitForEvent('download'),
       page.locator('.m-csv').getByRole('button', { name: 'Export CSV' }).click(),
     ]);
-    expect(download.suggestedFilename()).toBe('aic-statements.csv');
+    expect(download.suggestedFilename()).toMatch(
+      /^aic-all-brands-statements-\d{4}-\d{2}-\d{2}-to-\d{4}-\d{2}-\d{2}\.csv$/,
+    );
     const text = await (await download.createReadStream()).toArray().then((c) => Buffer.concat(c).toString('utf8'));
-    expect(text.split('\r\n')[0]).toMatch(/^"Creator",/);
+    expect(text.split('\r\n')[0]).toMatch(/^"?Month"?,"?Creator"?,"?Brand"?,/);
   });
 });

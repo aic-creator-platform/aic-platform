@@ -108,8 +108,8 @@ export function InviteLinks({
       </p>
       {Object.values(rates).every((r) => r === 0) && (
         <p className="a-field__help -warn" role="note">
-          No default rates are set for this campaign, so everyone who joins with this link would earn 0% on sales. Set
-          the defaults in Commission rules first.
+          No default rates are set for this campaign, so a link would pay 0% on sales. Set the defaults in Commission
+          rules first; without them a link needs a monthly retainer.
         </p>
       )}
       <div className="m-inviteLinks__new">

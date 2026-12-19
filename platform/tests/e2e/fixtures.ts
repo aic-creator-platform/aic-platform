@@ -48,6 +48,8 @@ export const test = base.extend<{ autoSession: boolean }>({
       await page.waitForFunction(
         () => !!document.body && Object.keys(document.body).some((k) => k.startsWith('__reactProps$')),
       );
+      /* and the page itself has taken the loading bar's place (components/chrome/PageLoading.tsx) */
+      await page.waitForFunction(() => !document.querySelector('.o-pageLoading'));
       return response;
     };
     await run(page);

@@ -1,7 +1,9 @@
 'use client';
 /* AIC Creator Platform: the Invite creators form: choose the campaign (when there are several), search the list,
    pick creators, and the send button counts the picks ("Send 3 invites", then "3 invites sent"). The campaign's
-   rates fill the commission fields; changing the campaign refills them. Picks are sent by creator id. With no open
+   rates fill the commission fields; changing the campaign refills them. With no default rates they start empty and
+   must be filled in: they used to start at 0%, and inviting someone again then replaced their rates with 0%. Picks
+   are sent by creator id. With no open
    campaign there is nothing to invite to, so the dialog says so and points to Create campaign instead. */
 import { useState, type ReactNode } from 'react';
 import { useTableBox } from '@/components/table/TableBox';
@@ -45,6 +47,7 @@ export function InviteCreatorsForm({
   const [campaignId, setCampaignId] = useState(d.campaignId ?? '');
   const camp = d.campaigns?.find((c) => c.id === campaignId);
   const rates = camp?.rates ?? d.rates;
+  const noDefaults = Object.values(rates).every((r) => r === 0);
   const campaignName = camp?.name ?? d.campaign;
   const endsOn = camp?.endsOn ?? d.endsOn;
   const [picked, setPicked] = useState(
@@ -187,7 +190,7 @@ export function InviteCreatorsForm({
                     name={name}
                     type="text"
                     inputMode="decimal"
-                    defaultValue={String(rate)}
+                    defaultValue={noDefaults ? '' : String(rate)}
                     aria-describedby={id + '-err'}
                   />
                   <span aria-hidden="true">%</span>
@@ -196,10 +199,10 @@ export function InviteCreatorsForm({
               </div>
             ))}
           </div>
-          {Object.values(rates).every((r) => r === 0) && (
+          {noDefaults && (
             <p className="a-field__help -warn" role="note">
-              No default rates are set for this campaign, so these start at 0%: a creator invited like this earns
-              nothing on sales. Enter their rates here, or set the defaults in Commission rules first.
+              No default rates are set for this campaign, so enter them here. 0 means no commission on that link. To
+              have these filled in for you, set the defaults in Commission rules.
             </p>
           )}
         </fieldset>
